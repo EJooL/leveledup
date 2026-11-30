@@ -21,6 +21,8 @@ class ApiConstants {
   static const String progressEndpoint = '/api/progress';
   static const String questToggleEndpoint = '/api/progress/quest-toggle';
   static const String careerModeEndpoint = '/api/progress/mode';
+  static const String applicationsEndpoint = '/api/applications';
+  static const String matchJdEndpoint = '/api/applications/match';
 
   static const String defaultVipCode = 'LEVELEDUPVIP2026';
 

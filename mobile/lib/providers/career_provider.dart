@@ -4,6 +4,8 @@ import '../models/career_companion_model.dart';
 import '../models/cv_analysis_model.dart';
 
 class CareerNotifier extends StateNotifier<UserCareerProfile> {
+  static const int applicationSaveXp = 40;
+
   final ApiClient? _injectedClient;
   ApiClient get _apiClient => _injectedClient ?? ApiClient();
 
@@ -110,13 +112,16 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
           id: 'q_self_applications',
           title: 'Send 5 tailored job applications',
           description:
-              'Apply to 5 target roles using your newly exported ATS-ready Word (.docx) CV.',
+              'Match job descriptions and save 5 tailored applications in your Application Tracker.',
           stage: CareerStage.jobHunting,
           difficulty: QuestDifficulty.medium,
-          xpReward: 75,
+          xpReward: applicationSaveXp,
           isCompleted: false,
-          impactMetricTag: 'Self-reported',
-          verificationType: QuestVerificationType.selfReported,
+          impactMetricTag: 'Auto · Tracked',
+          verificationType: QuestVerificationType.appVerified,
+          progressCurrent: 0,
+          progressTarget: 5,
+          progressLabel: '0/5',
         ),
 
         // Hired Mode: First 90 Days Checklist
@@ -262,6 +267,10 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
         final latestScore = parsedHistory.isNotEmpty
             ? parsedHistory.last.overallScore
             : state.latestAtsScore;
+        final rawAppCount = progressData['applicationCount'];
+        final backendAppCount = rawAppCount is num
+            ? rawAppCount.toInt()
+            : state.applicationCount;
 
         state = state.copyWith(
           targetRole:
@@ -272,6 +281,7 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
               parsedHistory.isNotEmpty ? parsedHistory : state.scoreHistory,
           quests: parsedQuests.isNotEmpty ? parsedQuests : state.quests,
           skillGap: parsedSkillGap,
+          applicationCount: backendAppCount,
         );
       }
 
@@ -720,6 +730,7 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
     required List<String> winIds,
     ImprovedCV? currentScannerCv,
     String? scanToken,
+    bool useLatestMergedFallback = true,
   }) async {
     final selectedWins = state.workWins
         .where((w) => winIds.contains(w.id))
@@ -727,7 +738,8 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
     final winsToUse =
         selectedWins.isNotEmpty ? selectedWins : state.workWins.take(3).toList();
 
-    final baseCv = currentScannerCv ?? state.latestMergedCv;
+    final baseCv = currentScannerCv ??
+        (useLatestMergedFallback ? state.latestMergedCv : null);
     final mergedCv = await _apiClient.mergeWinsIntoCv(
       winsToMerge: winsToUse,
       scanToken: scanToken,
@@ -768,8 +780,38 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
     return mergedCv;
   }
 
+  /// Called when a tailored job application is saved in Application Tracker.
+  /// Awards +40 XP into Pre-Job XP, updates quest progress optimistically,
+  /// and refreshes verified quest state from backend. Returns true if leveled up.
+  Future<bool> recordApplicationSaved() async {
+    final nextCount = state.applicationCount + 1;
+    final capped = nextCount.clamp(0, 5);
+    final updatedQuests = state.quests.map((q) {
+      if (q.id == 'q_self_applications') {
+        return q.copyWith(
+          verificationType: QuestVerificationType.appVerified,
+          progressCurrent: capped,
+          progressTarget: 5,
+          progressLabel: '$capped/5',
+          isCompleted: nextCount >= 5,
+        );
+      }
+      return q;
+    }).toList();
+
+    final didLevelUp = _addXpInternal(
+      applicationSaveXp,
+      forcePreJob: true,
+      updatedQuests: updatedQuests,
+      updatedApplicationCount: nextCount,
+    );
+
+    await syncFromBackend();
+    return didLevelUp;
+  }
+
   /// Toggles a quest if and only if it is self-reported.
-  /// Returns an explanation message if the quest is scan_verified or win_verified.
+  /// Returns an explanation message if the quest is scan_verified, win_verified, or app_verified.
   Future<String?> toggleQuestCompletion(String questId) async {
     final idx = state.quests.indexWhere((q) => q.id == questId);
     if (idx == -1) return null;
@@ -780,6 +822,9 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
     }
     if (quest.verificationType == QuestVerificationType.winVerified) {
       return 'This item is verified automatically when you log and merge a win in the Wins tab.';
+    }
+    if (quest.verificationType == QuestVerificationType.appVerified) {
+      return 'This item is verified automatically when you save tailored applications in JD Matcher.';
     }
 
     final nowCompleted = !quest.isCompleted;
@@ -826,8 +871,9 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
         .toList();
   }
 
-  void _addXpInternal(
+  bool _addXpInternal(
     int xpToAdd, {
+    bool forcePreJob = false,
     List<CareerQuest>? updatedQuests,
     List<CareerBadge>? updatedBadges,
     int? latestAtsScore,
@@ -836,9 +882,10 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
     SkillGapReport? updatedSkillGap,
     String? updatedTargetRole,
     ImprovedCV? latestMergedCv,
+    int? updatedApplicationCount,
     CareerBadge? pendingToastBadge,
   }) {
-    final isHired = state.isHiredMode;
+    final isPostHireXp = !forcePreJob && state.isHiredMode;
     var preLevel = state.preJobLevel;
     var preXp = state.preJobXp;
     var postLevel = state.postHireLevel;
@@ -847,7 +894,7 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
 
     LevelUpEvent? levelUpEvent;
 
-    if (isHired) {
+    if (isPostHireXp) {
       postXp += xpToAdd;
       while (postXp >= (postLevel * UserCareerProfile.postHireXpStep)) {
         postXp -= (postLevel * UserCareerProfile.postHireXpStep);
@@ -891,9 +938,13 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
       scoreHistory: updatedScoreHistory ?? state.scoreHistory,
       skillGap: updatedSkillGap ?? state.skillGap,
       latestMergedCv: latestMergedCv ?? state.latestMergedCv,
-      pendingToastBadge: pendingToastBadge,
+      applicationCount: updatedApplicationCount ?? state.applicationCount,
+      pendingToastBadge: levelUpEvent != null ? null : pendingToastBadge,
+      clearToastBadge: levelUpEvent != null,
       pendingLevelUpEvent: levelUpEvent,
     );
+
+    return levelUpEvent != null;
   }
 }
 

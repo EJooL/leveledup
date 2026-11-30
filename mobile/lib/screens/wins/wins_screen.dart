@@ -27,6 +27,71 @@ class _WinsScreenState extends ConsumerState<WinsScreen> {
   bool _isSavingWin = false;
   bool _isMergingCv = false;
   final Set<String> _selectedWinIds = {};
+  String? _selectedScanToken;
+  String? _lastMergedFileName;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (ref.read(careerProvider).scoreHistory.isEmpty) {
+        ref.read(careerProvider.notifier).syncFromBackend();
+      }
+    });
+  }
+
+  List<_WinTargetCvOption> _buildTargetCvOptions(
+    UserCareerProfile profile,
+    CvScanState scanState,
+  ) {
+    final options = <_WinTargetCvOption>[];
+    final seenTokens = <String>{};
+
+    final activeToken = scanState.scanToken?.trim();
+    if (activeToken != null &&
+        activeToken.isNotEmpty &&
+        !profile.scoreHistory.any((s) => s.scanToken == activeToken)) {
+      seenTokens.add(activeToken);
+      options.add(
+        _WinTargetCvOption(
+          scanToken: activeToken,
+          fileName: scanState.fileName?.trim().isNotEmpty == true
+              ? scanState.fileName!.trim()
+              : 'Scanned CV.pdf',
+          overallScore: scanState.analysisResult?.overallScore,
+          dateLabel: 'Latest',
+        ),
+      );
+    }
+
+    for (final point in profile.scoreHistory.reversed) {
+      final token = point.scanToken.trim();
+      if (token.isEmpty || seenTokens.contains(token)) continue;
+      seenTokens.add(token);
+      options.add(
+        _WinTargetCvOption(
+          scanToken: token,
+          fileName: point.fileName.trim().isNotEmpty
+              ? point.fileName.trim()
+              : 'Scanned CV.pdf',
+          overallScore: point.overallScore,
+          dateLabel: point.createdAtLabel,
+        ),
+      );
+    }
+
+    return options;
+  }
+
+  String? _resolveSelectedScanToken(List<_WinTargetCvOption> options) {
+    if (options.isEmpty) return null;
+    if (_selectedScanToken != null &&
+        options.any((opt) => opt.scanToken == _selectedScanToken)) {
+      return _selectedScanToken;
+    }
+    return options.first.scanToken;
+  }
 
   static String _shortBranchLabel(SkillBranch branch) {
     switch (branch) {
@@ -88,7 +153,7 @@ class _WinsScreenState extends ConsumerState<WinsScreen> {
     }
   }
 
-  Future<void> _handleMergeIntoCv() async {
+  Future<void> _handleMergeIntoCv(List<_WinTargetCvOption> targetOptions) async {
     final profile = ref.read(careerProvider);
     final scanState = ref.read(cvScanProvider);
     final idsToMerge = _selectedWinIds.isNotEmpty
@@ -105,21 +170,40 @@ class _WinsScreenState extends ConsumerState<WinsScreen> {
       return;
     }
 
+    final selectedToken = _resolveSelectedScanToken(targetOptions);
+    _WinTargetCvOption? selectedOption;
+    if (selectedToken != null) {
+      for (final opt in targetOptions) {
+        if (opt.scanToken == selectedToken) {
+          selectedOption = opt;
+          break;
+        }
+      }
+    }
+    final matchesActiveScannerCv = selectedToken == null ||
+        (scanState.scanToken != null && scanState.scanToken == selectedToken);
+
     setState(() => _isMergingCv = true);
     try {
       final mergedCv =
           await ref.read(careerProvider.notifier).mergeWinsIntoLivingCv(
                 winIds: idsToMerge,
-                currentScannerCv: scanState.rewrittenCv,
-                scanToken: scanState.scanToken,
+                currentScannerCv:
+                    matchesActiveScannerCv ? scanState.rewrittenCv : null,
+                scanToken: selectedToken,
+                useLatestMergedFallback: selectedToken == null,
               );
       ref.read(cvScanProvider.notifier).updateRewrittenCvFromWins(mergedCv);
 
       if (!mounted) return;
+      setState(() {
+        _lastMergedFileName = selectedOption?.fileName;
+      });
+      final targetLabel = selectedOption?.fileName ?? 'your Living CV';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Merged ${idsToMerge.length} STAR bullet(s) into your Living CV! Ready to export as Word (.docx).',
+            'Merged ${idsToMerge.length} STAR bullet(s) into $targetLabel.',
           ),
           backgroundColor: AppColors.emerald,
         ),
@@ -160,6 +244,8 @@ class _WinsScreenState extends ConsumerState<WinsScreen> {
     final scanState = ref.watch(cvScanProvider);
     final wins = profile.workWins;
     final activeLivingCv = profile.latestMergedCv ?? scanState.rewrittenCv;
+    final targetCvOptions = _buildTargetCvOptions(profile, scanState);
+    final selectedScanToken = _resolveSelectedScanToken(targetCvOptions);
 
     return Material(
       color: AppColors.background,
@@ -421,7 +507,11 @@ class _WinsScreenState extends ConsumerState<WinsScreen> {
                   ],
                 ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 12),
+
+              // Always-visible Target Scanned CV selector for Living CV merge
+              _buildTargetCvSelector(targetCvOptions, selectedScanToken),
+              const SizedBox(height: 12),
 
               if (wins.isEmpty)
                 Container(
@@ -628,7 +718,9 @@ class _WinsScreenState extends ConsumerState<WinsScreen> {
                   width: double.infinity,
                   height: 48,
                   child: OutlinedButton.icon(
-                    onPressed: _isMergingCv ? null : _handleMergeIntoCv,
+                    onPressed: _isMergingCv
+                        ? null
+                        : () => _handleMergeIntoCv(targetCvOptions),
                     style: OutlinedButton.styleFrom(
                       backgroundColor: AppColors.surfaceElevated,
                       foregroundColor: AppColors.white,
@@ -710,7 +802,12 @@ class _WinsScreenState extends ConsumerState<WinsScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        '${activeLivingCv.name} · ${activeLivingCv.title}',
+                        _lastMergedFileName != null &&
+                                _lastMergedFileName!.isNotEmpty
+                            ? '${activeLivingCv.name} · ${activeLivingCv.title} · $_lastMergedFileName'
+                            : '${activeLivingCv.name} · ${activeLivingCv.title}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: AppTheme.body(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
@@ -807,6 +904,130 @@ class _WinsScreenState extends ConsumerState<WinsScreen> {
       ),
     );
   }
+  Widget _buildTargetCvSelector(
+    List<_WinTargetCvOption> options,
+    String? selectedToken,
+  ) {
+    if (options.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceElevated,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.description_outlined,
+              size: 18,
+              color: AppColors.textMuted,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'No scanned CV yet. A new CV draft will be created.',
+                style: AppTheme.body(
+                  fontSize: 12.5,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return InputDecorator(
+      decoration: const InputDecoration(
+        labelText: 'Target Scanned CV',
+        contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: selectedToken,
+          isExpanded: true,
+          dropdownColor: AppColors.surfaceElevated,
+          borderRadius: BorderRadius.circular(12),
+          icon: const Icon(
+            Icons.keyboard_arrow_down_rounded,
+            color: AppColors.textMuted,
+          ),
+          selectedItemBuilder: (context) {
+            return options.map((opt) {
+              return Align(
+                alignment: Alignment.centerLeft,
+                child: _buildTargetCvOptionRow(opt, compact: true),
+              );
+            }).toList();
+          },
+          items: options.map((opt) {
+            return DropdownMenuItem<String>(
+              value: opt.scanToken,
+              child: _buildTargetCvOptionRow(opt, compact: false),
+            );
+          }).toList(),
+          onChanged: (value) {
+            if (value == null || value == _selectedScanToken) return;
+            setState(() => _selectedScanToken = value);
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTargetCvOptionRow(
+    _WinTargetCvOption opt, {
+    required bool compact,
+  }) {
+    final score = opt.overallScore;
+    return Row(
+      children: [
+        const Icon(
+          Icons.description_outlined,
+          size: 16,
+          color: AppColors.terracottaBright,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            compact ? opt.fileName : '${opt.fileName} · ${opt.dateLabel}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTheme.body(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: AppColors.white,
+            ),
+          ),
+        ),
+        if (score != null) ...[
+          const SizedBox(width: 8),
+          Text(
+            '$score/100',
+            style: AppTheme.numeric(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: AppColors.getScoreColor(score),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _WinTargetCvOption {
+  final String scanToken;
+  final String fileName;
+  final int? overallScore;
+  final String dateLabel;
+
+  const _WinTargetCvOption({
+    required this.scanToken,
+    required this.fileName,
+    this.overallScore,
+    required this.dateLabel,
+  });
 }
 
 class _LangPill extends StatelessWidget {

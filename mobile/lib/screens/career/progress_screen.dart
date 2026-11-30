@@ -10,6 +10,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/career_provider.dart';
 import '../../widgets/career_icon_badge.dart';
 import '../../widgets/placeholder_rich_text.dart';
+import '../applications/jd_matcher_screen.dart';
 
 class ProgressScreen extends ConsumerStatefulWidget {
   final ValueChanged<int>? onNavigateTab;
@@ -29,15 +30,33 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
   String? _langOverride;
   final Set<String> _expandedQuestIds = {};
 
-  static String _shortVerificationTag(QuestVerificationType type) {
-    switch (type) {
+  static String _shortVerificationTag(CareerQuest quest) {
+    switch (quest.verificationType) {
       case QuestVerificationType.scanVerified:
         return 'Auto · Scan';
       case QuestVerificationType.winVerified:
         return 'Auto · Win';
+      case QuestVerificationType.appVerified:
+        return quest.progressLabel != null
+            ? 'Auto · Tracked · ${quest.progressLabel}'
+            : 'Auto · Tracked';
       case QuestVerificationType.selfReported:
         return 'Manual';
     }
+  }
+
+  void _openJdMatcher({int initialTabIndex = 0}) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => JdMatcherScreen(
+          initialTabIndex: initialTabIndex,
+          onApplicationSaved: () =>
+              ref.read(careerProvider.notifier).recordApplicationSaved(),
+          onApplicationChanged: () =>
+              ref.read(careerProvider.notifier).syncFromBackend(),
+        ),
+      ),
+    );
   }
 
   void _showAddSelfReportedGoalDialog(CareerStage activeMode) {
@@ -136,6 +155,11 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
   }
 
   Future<void> _handleQuestTap(CareerQuest quest) async {
+    if (quest.id == 'q_self_applications' ||
+        quest.verificationType == QuestVerificationType.appVerified) {
+      _openJdMatcher();
+      return;
+    }
     final msg = await ref
         .read(careerProvider.notifier)
         .toggleQuestCompletion(quest.id);
@@ -690,6 +714,8 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
           final isExpanded = _expandedQuestIds.contains(quest.id);
           final isWinQuest =
               quest.verificationType == QuestVerificationType.winVerified;
+          final isAppQuest = quest.id == 'q_self_applications' ||
+              quest.verificationType == QuestVerificationType.appVerified;
 
           return Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -706,6 +732,10 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: () {
+                  if (isAppQuest) {
+                    _openJdMatcher();
+                    return;
+                  }
                   setState(() {
                     if (isExpanded) {
                       _expandedQuestIds.remove(quest.id);
@@ -755,8 +785,8 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  _shortVerificationTag(quest.verificationType),
-                                  style: AppTheme.label(
+                                  _shortVerificationTag(quest),
+                                  style: AppTheme.numeric(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w600,
                                     color: isVerifiedType
@@ -768,29 +798,36 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
                             ),
                           ),
                           const SizedBox(width: 4),
-                          Icon(
-                            isExpanded
-                                ? Icons.expand_less_rounded
-                                : Icons.expand_more_rounded,
-                            color: AppColors.textMuted,
-                            size: 16,
-                          ),
+                          if (!isAppQuest)
+                            Icon(
+                              isExpanded
+                                  ? Icons.expand_less_rounded
+                                  : Icons.expand_more_rounded,
+                              color: AppColors.textMuted,
+                              size: 16,
+                            ),
                           IconButton(
-                            tooltip: quest.isManual
-                                ? 'Toggle completion'
-                                : 'Verification info',
+                            tooltip: isAppQuest
+                                ? 'Open JD Matcher'
+                                : (quest.isManual
+                                    ? 'Toggle completion'
+                                    : 'Verification info'),
                             constraints: const BoxConstraints(),
                             padding: const EdgeInsets.all(8),
                             onPressed: () => _handleQuestTap(quest),
                             icon: Icon(
                               quest.isCompleted
                                   ? Icons.check_circle_rounded
-                                  : (quest.isManual
-                                      ? Icons.radio_button_unchecked_rounded
-                                      : Icons.lock_clock_rounded),
+                                  : (isAppQuest
+                                      ? Icons.chevron_right_rounded
+                                      : (quest.isManual
+                                          ? Icons.radio_button_unchecked_rounded
+                                          : Icons.lock_clock_rounded)),
                               color: quest.isCompleted
                                   ? AppColors.emerald
-                                  : AppColors.textMuted,
+                                  : (isAppQuest
+                                      ? AppColors.terracottaBright
+                                      : AppColors.textMuted),
                               size: 20,
                             ),
                           ),

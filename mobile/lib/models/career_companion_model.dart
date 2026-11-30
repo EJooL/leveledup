@@ -28,6 +28,7 @@ extension CareerStageExtension on CareerStage {
 enum QuestVerificationType {
   scanVerified,
   winVerified,
+  appVerified,
   selfReported,
 }
 
@@ -40,6 +41,8 @@ extension QuestVerificationTypeExtension on QuestVerificationType {
         return 'Verified by Scan';
       case QuestVerificationType.winVerified:
         return 'Verified by Win';
+      case QuestVerificationType.appVerified:
+        return 'Auto · Tracked';
       case QuestVerificationType.selfReported:
         return 'Self-reported';
     }
@@ -51,6 +54,8 @@ extension QuestVerificationTypeExtension on QuestVerificationType {
         return QuestVerificationType.scanVerified;
       case 'win_verified':
         return QuestVerificationType.winVerified;
+      case 'app_verified':
+        return QuestVerificationType.appVerified;
       default:
         return QuestVerificationType.selfReported;
     }
@@ -87,6 +92,9 @@ class CareerQuest {
   final String impactMetricTag;
   final QuestVerificationType verificationType;
   final String? linkedIssueKey;
+  final int? progressCurrent;
+  final int? progressTarget;
+  final String? progressLabel;
 
   const CareerQuest({
     required this.id,
@@ -99,6 +107,9 @@ class CareerQuest {
     this.impactMetricTag = 'Career Action',
     this.verificationType = QuestVerificationType.selfReported,
     this.linkedIssueKey,
+    this.progressCurrent,
+    this.progressTarget,
+    this.progressLabel,
   });
 
   bool get isManual => verificationType.isManual;
@@ -110,6 +121,8 @@ class CareerQuest {
     final stage = CareerStageExtension.fromApiMode(
       json['careerMode']?.toString(),
     );
+    final rawCurrent = json['progressCurrent'];
+    final rawTarget = json['progressTarget'];
     return CareerQuest(
       id: json['questKey']?.toString() ?? json['id']?.toString() ?? '',
       title: json['title']?.toString() ?? '',
@@ -120,9 +133,13 @@ class CareerQuest {
           : QuestDifficulty.medium,
       xpReward: verType == QuestVerificationType.selfReported ? 40 : 75,
       isCompleted: json['isCompleted'] == true,
-      impactMetricTag: verType.label,
+      impactMetricTag:
+          json['verificationLabel']?.toString() ?? verType.label,
       verificationType: verType,
       linkedIssueKey: json['linkedIssueKey']?.toString(),
+      progressCurrent: rawCurrent is num ? rawCurrent.toInt() : null,
+      progressTarget: rawTarget is num ? rawTarget.toInt() : null,
+      progressLabel: json['progressLabel']?.toString(),
     );
   }
 
@@ -131,6 +148,9 @@ class CareerQuest {
     String? title,
     String? description,
     QuestVerificationType? verificationType,
+    int? progressCurrent,
+    int? progressTarget,
+    String? progressLabel,
   }) {
     return CareerQuest(
       id: id,
@@ -143,6 +163,9 @@ class CareerQuest {
       impactMetricTag: impactMetricTag,
       verificationType: verificationType ?? this.verificationType,
       linkedIssueKey: linkedIssueKey,
+      progressCurrent: progressCurrent ?? this.progressCurrent,
+      progressTarget: progressTarget ?? this.progressTarget,
+      progressLabel: progressLabel ?? this.progressLabel,
     );
   }
 }
@@ -479,6 +502,7 @@ class UserCareerProfile {
   final List<ScanScorePoint> scoreHistory;
   final SkillGapReport skillGap;
   final ImprovedCV? latestMergedCv;
+  final int? _applicationCount;
   final CareerBadge? pendingToastBadge;
   final LevelUpEvent? pendingLevelUpEvent;
 
@@ -498,9 +522,12 @@ class UserCareerProfile {
     this.scoreHistory = const [],
     required this.skillGap,
     this.latestMergedCv,
+    int? applicationCount = 0,
     this.pendingToastBadge,
     this.pendingLevelUpEvent,
-  });
+  }) : _applicationCount = applicationCount;
+
+  int get applicationCount => _applicationCount ?? 0;
 
   bool get isHiredMode => currentStage != CareerStage.jobHunting;
   CareerStage get normalizedMode =>
@@ -569,6 +596,7 @@ class UserCareerProfile {
     List<ScanScorePoint>? scoreHistory,
     SkillGapReport? skillGap,
     ImprovedCV? latestMergedCv,
+    int? applicationCount,
     CareerBadge? pendingToastBadge,
     bool clearToastBadge = false,
     LevelUpEvent? pendingLevelUpEvent,
@@ -590,6 +618,7 @@ class UserCareerProfile {
       scoreHistory: scoreHistory ?? this.scoreHistory,
       skillGap: skillGap ?? this.skillGap,
       latestMergedCv: latestMergedCv ?? this.latestMergedCv,
+      applicationCount: applicationCount ?? this.applicationCount,
       pendingToastBadge: clearToastBadge
           ? null
           : (pendingToastBadge ?? this.pendingToastBadge),

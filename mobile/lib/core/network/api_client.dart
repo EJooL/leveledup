@@ -751,6 +751,154 @@ class ApiClient {
     }
   }
 
+  /// 11. POST /api/applications/match — Compare CV against a target Job Description
+  Future<Map<String, dynamic>> matchJobDescription({
+    required String companyName,
+    required String roleTitle,
+    required String jdText,
+    String? cvText,
+    String? scanToken,
+  }) async {
+    try {
+      final deviceId = await getDeviceId();
+      final response = await _dio.post(
+        ApiConstants.matchJdEndpoint,
+        data: {
+          'companyName': companyName,
+          'roleTitle': roleTitle,
+          'jdText': jdText,
+          if (cvText != null && cvText.trim().isNotEmpty) 'cvText': cvText,
+          if (scanToken != null && scanToken.trim().isNotEmpty)
+            'scanToken': scanToken.trim(),
+        },
+        options: _deviceOptions(deviceId),
+      );
+      if (response.data is Map<String, dynamic>) {
+        return response.data as Map<String, dynamic>;
+      }
+      throw Exception('Unexpected response format from match endpoint.');
+    } on DioException catch (e) {
+      if (e.response != null && e.response?.data is Map) {
+        final msg = (e.response?.data as Map)['error']?.toString() ??
+            'Failed to match job description.';
+        throw Exception(msg);
+      }
+      throw Exception('Could not reach the server. Check your connection and try again.');
+    }
+  }
+
+  /// 12. GET /api/applications — List saved job applications for this device
+  Future<Map<String, dynamic>> fetchApplications() async {
+    try {
+      final deviceId = await getDeviceId();
+      final response = await _dio.get(
+        ApiConstants.applicationsEndpoint,
+        queryParameters: {'deviceId': deviceId},
+        options: _deviceOptions(deviceId),
+      );
+      if (response.data is Map<String, dynamic>) {
+        return response.data as Map<String, dynamic>;
+      }
+      throw Exception('Unexpected response format from applications endpoint.');
+    } on DioException catch (e) {
+      if (e.response != null && e.response?.data is Map) {
+        final msg = (e.response?.data as Map)['error']?.toString() ??
+            'Failed to load applications.';
+        throw Exception(msg);
+      }
+      throw Exception('Could not load saved applications. Check your connection.');
+    }
+  }
+
+  /// 13. POST /api/applications — Save a matched job application to tracker
+  Future<Map<String, dynamic>> createApplication({
+    required String companyName,
+    required String roleTitle,
+    required String jdText,
+    required int matchScore,
+    required List<String> matchedKeywords,
+    required List<String> missingKeywords,
+    required List<String> tailoringTips,
+    String status = 'applied',
+  }) async {
+    try {
+      final deviceId = await getDeviceId();
+      final response = await _dio.post(
+        ApiConstants.applicationsEndpoint,
+        data: {
+          'companyName': companyName,
+          'roleTitle': roleTitle,
+          'jdText': jdText,
+          'matchScore': matchScore,
+          'matchedKeywords': matchedKeywords,
+          'missingKeywords': missingKeywords,
+          'tailoringTips': tailoringTips,
+          'status': status,
+        },
+        options: _deviceOptions(deviceId),
+      );
+      if (response.data is Map<String, dynamic>) {
+        return response.data as Map<String, dynamic>;
+      }
+      throw Exception('Unexpected response format when saving application.');
+    } on DioException catch (e) {
+      if (e.response != null && e.response?.data is Map) {
+        final msg = (e.response?.data as Map)['error']?.toString() ??
+            'Failed to save application.';
+        throw Exception(msg);
+      }
+      throw Exception('Could not save application. Check your connection.');
+    }
+  }
+
+  /// 14. PATCH /api/applications/:id/status — Update pipeline stage
+  Future<Map<String, dynamic>> updateApplicationStatus({
+    required String id,
+    required String status,
+  }) async {
+    try {
+      final deviceId = await getDeviceId();
+      final response = await _dio.patch(
+        '${ApiConstants.applicationsEndpoint}/$id/status',
+        data: {'status': status},
+        options: _deviceOptions(deviceId),
+      );
+      if (response.data is Map<String, dynamic>) {
+        return response.data as Map<String, dynamic>;
+      }
+      throw Exception('Unexpected response format when updating status.');
+    } on DioException catch (e) {
+      if (e.response != null && e.response?.data is Map) {
+        final msg = (e.response?.data as Map)['error']?.toString() ??
+            'Failed to update status.';
+        throw Exception(msg);
+      }
+      throw Exception('Could not update status. Check your connection.');
+    }
+  }
+
+  /// 15. DELETE /api/applications/:id — Delete a tracked application
+  Future<Map<String, dynamic>> deleteApplication(String id) async {
+    try {
+      final deviceId = await getDeviceId();
+      final response = await _dio.delete(
+        '${ApiConstants.applicationsEndpoint}/$id',
+        options: _deviceOptions(deviceId),
+      );
+      if (response.data is Map<String, dynamic>) {
+        return response.data as Map<String, dynamic>;
+      }
+      return {'deletedId': id};
+    } on DioException catch (e) {
+      if (e.response != null && e.response?.data is Map) {
+        final msg = (e.response?.data as Map)['error']?.toString() ??
+            'Failed to delete application.';
+        throw Exception(msg);
+      }
+      throw Exception('Could not delete application. Check your connection.');
+    }
+  }
+
   /// Infer role across diverse fields (Data, Marketing, Finance, Design, HR, Engineering)
   static String inferRoleFromText(String text) {
     final lower = text.toLowerCase();

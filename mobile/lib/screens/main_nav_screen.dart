@@ -68,6 +68,7 @@ class _MainNavScreenState extends State<MainNavScreen>
       }
       final container = ProviderScope.containerOf(context, listen: false);
       container.read(careerProvider.notifier).consumeLevelUpEvent();
+      ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
       try {
         await LevelUpSplashOverlay.show(
           context,
@@ -84,6 +85,11 @@ class _MainNavScreenState extends State<MainNavScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final container = ProviderScope.containerOf(context, listen: false);
+      if (_isShowingLevelUpSplash ||
+          container.read(careerProvider).pendingLevelUpEvent != null) {
+        container.read(careerProvider.notifier).clearPendingToastBadge();
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: AppColors.surfaceElevated,

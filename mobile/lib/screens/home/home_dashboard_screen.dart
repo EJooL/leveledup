@@ -6,6 +6,7 @@ import '../../core/utils/career_icons.dart';
 import '../../models/career_companion_model.dart';
 import '../../providers/career_provider.dart';
 import '../../widgets/career_icon_badge.dart';
+import '../applications/jd_matcher_screen.dart';
 
 class HomeDashboardScreen extends ConsumerWidget {
   final ValueChanged<int> onNavigateTab;
@@ -14,6 +15,24 @@ class HomeDashboardScreen extends ConsumerWidget {
     super.key,
     required this.onNavigateTab,
   });
+
+  void _openJdMatcher(
+    BuildContext context,
+    WidgetRef ref, {
+    int initialTabIndex = 0,
+  }) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => JdMatcherScreen(
+          initialTabIndex: initialTabIndex,
+          onApplicationSaved: () =>
+              ref.read(careerProvider.notifier).recordApplicationSaved(),
+          onApplicationChanged: () =>
+              ref.read(careerProvider.notifier).syncFromBackend(),
+        ),
+      ),
+    );
+  }
 
   void _confirmGotTheJobDialog(BuildContext context, WidgetRef ref) {
     final profile = ref.read(careerProvider);
@@ -369,6 +388,63 @@ class HomeDashboardScreen extends ConsumerWidget {
                   ),
                 ],
               ),
+              const SizedBox(height: 16),
+
+              // 3b. Clean Entry Point to JD Matcher & Application Tracker
+              InkWell(
+                onTap: () => _openJdMatcher(context, ref),
+                borderRadius: BorderRadius.circular(16),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.work_history_outlined,
+                        color: AppColors.terracottaBright,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'JD Matcher & Tracker',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTheme.body(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.white,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${profile.applicationCount.clamp(0, 5)}/5 tracked',
+                        style: AppTheme.numeric(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: profile.applicationCount >= 5
+                              ? AppColors.emerald
+                              : AppColors.terracottaBright,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(
+                        Icons.chevron_right_rounded,
+                        color: AppColors.textMuted,
+                        size: 20,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
 
               // 4. Score History Strip (if user has scanned at least once)
               if (profile.scoreHistory.isNotEmpty) ...[
@@ -495,6 +571,12 @@ class HomeDashboardScreen extends ConsumerWidget {
                           quest: stageQuests[i],
                           onTap: () async {
                             final quest = stageQuests[i];
+                            if (quest.id == 'q_self_applications' ||
+                                quest.verificationType ==
+                                    QuestVerificationType.appVerified) {
+                              _openJdMatcher(context, ref);
+                              return;
+                            }
                             final msg = await ref
                                 .read(careerProvider.notifier)
                                 .toggleQuestCompletion(quest.id);
@@ -674,10 +756,12 @@ class _ChecklistQuestRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    quest.verificationType.label,
+                    quest.progressLabel != null
+                        ? '${quest.verificationType.label} · ${quest.progressLabel}'
+                        : quest.verificationType.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppTheme.label(
+                    style: AppTheme.numeric(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,
                       color: isVerified

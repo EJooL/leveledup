@@ -9,6 +9,7 @@ const {
   computeCvContentHash,
   calculateAtsScore,
 } = require('../services/aiAnalysisService');
+const { splitSentences, matchJobDescription } = require('../services/aiJdService');
 
 const SAMPLE_PDF = `%PDF-1.4
 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
@@ -367,6 +368,11 @@ async function runTests() {
         Array.isArray(mergeCvRes.body.cv.sections) &&
         JSON.stringify(mergeCvRes.body.cv.sections).includes('35%'),
       'Living CV sections contain merged Brag Doc STAR bullets'
+    );
+    assert(
+      mergeCvRes.body.scanToken === analyzeRes.body.scanToken &&
+        mergeCvRes.body.targetFileName === 'Resume_Budi.pdf',
+      `POST /api/wins/merge-cv targets explicitly chosen scanned CV (file=${mergeCvRes.body?.targetFileName})`
     );
 
     // -----------------------------------------------------------------
@@ -801,6 +807,514 @@ Node.js, Express, MySQL, PostgreSQL, Docker, REST API, Redis, Microservices, Aut
         crossDeviceScan.body.result.meta.cachedAnchor === true,
       `Authoritative Gemini anchor (91/100, 3 issues) overrides newer rule-based fallback across devices (Got ${crossDeviceScan.body.result?.overallScore}, issues=${crossDeviceScan.body.result?.issues?.length}, engine=${crossDeviceScan.body.result?.meta?.engine})`
     );
+
+    // -----------------------------------------------------------------
+    // TEST 12: JD Matcher, Application Tracker & Auto-Verified Quest
+    // -----------------------------------------------------------------
+    console.log('\n🔹 Test 12: JD Matcher, Application Tracker & App-Verified Quest (/api/applications)');
+
+    const appTestDeviceId = `device-app-test-${Date.now()}`;
+
+    try {
+      // 12a. Validation 400 on short JD / missing companyName
+      const badMatchRes = await makeRequest(
+        port,
+        '/api/applications/match',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': appTestDeviceId },
+        JSON.stringify({
+          companyName: 'Tokopedia',
+          roleTitle: 'Backend Engineer',
+          jdText: 'Too short JD',
+        })
+      );
+      assert(
+        badMatchRes.status === 400 &&
+          typeof badMatchRes.body.errorEn === 'string' &&
+          typeof badMatchRes.body.errorId === 'string' &&
+          badMatchRes.body.code === 'JD_TEXT_TOO_SHORT',
+        `Short JD returns HTTP 400 bilingual validation error (Got ${badMatchRes.status}, code=${badMatchRes.body?.code})`
+      );
+
+      // 12b. English JD Match with deterministic matchScore, placeholders & 2-sentence outreachNote
+      const enJdText =
+        'We are hiring a Backend Engineer to build scalable REST API services using Node.js, Express, MySQL, Docker, Redis, and Microservices with CI/CD pipelines.';
+      const samplePlainCv =
+        'Backend Engineer experienced with Node.js, Express, MySQL, and REST API development for internal web platforms.';
+
+      const enMatchRes1 = await makeRequest(
+        port,
+        '/api/applications/match',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': appTestDeviceId },
+        JSON.stringify({
+          companyName: 'Nusantara Cloud',
+          roleTitle: 'Backend Engineer',
+          jdText: enJdText,
+          cvText: samplePlainCv,
+        })
+      );
+      const enMatchRes2 = await makeRequest(
+        port,
+        '/api/applications/match',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': appTestDeviceId },
+        JSON.stringify({
+          companyName: 'Nusantara Cloud',
+          roleTitle: 'Backend Engineer',
+          jdText: enJdText,
+          cvText: samplePlainCv,
+        })
+      );
+
+      const enBody = enMatchRes1.body || {};
+      const enSentences = splitSentences(enBody.outreachNote || '');
+      const enTipsHavePlaceholder =
+        Array.isArray(enBody.tailoringTips) &&
+        enBody.tailoringTips.length >= 2 &&
+        enBody.tailoringTips.length <= 3 &&
+        enBody.tailoringTips.every((tip) => /\[[^\[\]]+\]/.test(tip));
+
+      assert(
+        enMatchRes1.status === 200 && enBody.language === 'en',
+        `English JD match returns HTTP 200 with language="en" (Got ${enMatchRes1.status}, lang=${enBody.language})`
+      );
+      assert(
+        Number.isInteger(enBody.matchScore) &&
+          enBody.matchScore > 0 &&
+          enBody.matchScore < 100 &&
+          enBody.matchScore === enMatchRes2.body?.matchScore,
+        `English JD matchScore is deterministic across repeated calls (${enBody.matchScore} === ${enMatchRes2.body?.matchScore})`
+      );
+      assert(
+        Array.isArray(enBody.matchedKeywords) &&
+          enBody.matchedKeywords.length >= 3 &&
+          Array.isArray(enBody.missingKeywords) &&
+          enBody.missingKeywords.includes('Redis') &&
+          enBody.usedLatestScanFallback === false,
+        `English JD keyword overlap accurate (matched=${enBody.matchedKeywords?.length}, missing includes Redis)`
+      );
+      assert(
+        enTipsHavePlaceholder,
+        `English tailoringTips (count=${enBody.tailoringTips?.length}) enforce Zero-Hallucination [placeholder] tags`
+      );
+      assert(
+        enSentences.length === 2 &&
+          enBody.outreachNote.includes('Nusantara Cloud') &&
+          enBody.outreachNote.includes('Backend Engineer'),
+        `English outreachNote is 2 sentences referencing company & role (sentences=${enSentences.length})`
+      );
+
+      // 12c. Indonesian JD Match with bilingual parity
+      const idJdText =
+        'Kami mencari Backend Engineer yang berpengalaman membangun REST API menggunakan Node.js, Express, MySQL, Docker, dan Redis untuk perusahaan fintech di Indonesia.';
+      const idMatchRes = await makeRequest(
+        port,
+        '/api/applications/match',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': appTestDeviceId },
+        JSON.stringify({
+          companyName: 'PT FinTech Nusantara',
+          roleTitle: 'Backend Engineer',
+          jdText: idJdText,
+          cvText: samplePlainCv,
+        })
+      );
+      const idBody = idMatchRes.body || {};
+      const idSentences = splitSentences(idBody.outreachNote || '');
+      const idTipsHavePlaceholder =
+        Array.isArray(idBody.tailoringTips) &&
+        idBody.tailoringTips.length >= 2 &&
+        idBody.tailoringTips.every((tip) => /\[[^\[\]]+\]/.test(tip));
+
+      assert(
+        idMatchRes.status === 200 && idBody.language === 'id',
+        `Indonesian JD match returns HTTP 200 with language="id" (Got ${idMatchRes.status}, lang=${idBody.language})`
+      );
+      assert(
+        Number.isInteger(idBody.matchScore) && idBody.matchScore > 0 && idTipsHavePlaceholder,
+        `Indonesian JD matchScore (${idBody.matchScore}) & placeholder-compliant tailoringTips verified`
+      );
+      assert(
+        idSentences.length === 2 && idBody.outreachNote.includes('PT FinTech Nusantara'),
+        `Indonesian outreachNote is 2 sentences referencing company (sentences=${idSentences.length})`
+      );
+
+      // 12d. Latest scan fallback when cvText is omitted (using testDeviceId from Tests 3 & 5)
+      const fallbackMatchRes = await makeRequest(
+        port,
+        '/api/applications/match',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': testDeviceId },
+        JSON.stringify({
+          companyName: 'GoTo Financial',
+          roleTitle: 'Backend Engineer',
+          jdText: enJdText,
+        })
+      );
+      assert(
+        fallbackMatchRes.status === 200 &&
+          fallbackMatchRes.body.usedLatestScanFallback === true &&
+          fallbackMatchRes.body.matchScore > 0,
+        `Omitting cvText falls back to latest device scan (usedLatestScanFallback=${fallbackMatchRes.body?.usedLatestScanFallback}, score=${fallbackMatchRes.body?.matchScore})`
+      );
+
+      // 12d-2. Explicit scanToken selection matches chosen scanned CV and rejects unknown scanToken
+      const chosenScanRes = await makeRequest(
+        port,
+        '/api/applications/match',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': testDeviceId },
+        JSON.stringify({
+          companyName: 'GoTo Financial',
+          roleTitle: 'Backend Engineer',
+          jdText: enJdText,
+          scanToken: secondAnalyzeRes.body.scanToken,
+        })
+      );
+      assert(
+        chosenScanRes.status === 200 &&
+          chosenScanRes.body.usedLatestScanFallback === false &&
+          chosenScanRes.body.matchedScanToken === secondAnalyzeRes.body.scanToken &&
+          chosenScanRes.body.matchedCvName === 'Resume_Budi_v2.pdf' &&
+          chosenScanRes.body.matchScore > 0,
+        `Explicit scanToken matches selected scanned CV (file=${chosenScanRes.body?.matchedCvName}, score=${chosenScanRes.body?.matchScore})`
+      );
+
+      const unknownScanRes = await makeRequest(
+        port,
+        '/api/applications/match',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': testDeviceId },
+        JSON.stringify({
+          companyName: 'GoTo Financial',
+          roleTitle: 'Backend Engineer',
+          jdText: enJdText,
+          scanToken: 'scn_nonexistent_token_999',
+        })
+      );
+      assert(
+        unknownScanRes.status === 404 && unknownScanRes.body.code === 'SCAN_NOT_FOUND',
+        `Unknown scanToken returns HTTP 404 SCAN_NOT_FOUND (Got ${unknownScanRes.status}, code=${unknownScanRes.body?.code})`
+      );
+
+      // 12d-3. OR-Group / Equivalent Tool Resolution & Core vs Nice-to-Have Weighting
+      const orGroupJd = `
+Requirements:
+- Strong proficiency in SQL and Python for business analytics.
+- Hands-on experience building dashboards with Power BI, Tableau, or Looker Studio.
+- Experience querying PostgreSQL / BigQuery data stores.
+
+Nice to Have:
+- Familiarity with Airflow is a plus.
+- Experience with dbt or Spark is preferred.
+`;
+      const biCandidateCv = `
+Data Analyst with 2 years of experience in SQL, Python, Power BI, and PostgreSQL.
+Built executive Power BI dashboards and automated PostgreSQL reporting pipelines.
+`;
+
+      const orMatchRes = await makeRequest(
+        port,
+        '/api/applications/match',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': appTestDeviceId },
+        JSON.stringify({
+          companyName: 'Nusantara Data Corp',
+          roleTitle: 'Data Analyst',
+          jdText: orGroupJd,
+          cvText: biCandidateCv,
+        })
+      );
+      const orBody = orMatchRes.body || {};
+      const orMissingLower = (orBody.missingKeywords || []).map((k) => k.toLowerCase());
+      const hasPenalizedSibling =
+        orMissingLower.some((k) => k.includes('tableau')) ||
+        orMissingLower.some((k) => k.includes('looker')) ||
+        orMissingLower.some((k) => k.includes('bigquery'));
+
+      assert(
+        orMatchRes.status === 200 &&
+          (orBody.matchedKeywords || []).includes('Power BI') &&
+          (orBody.matchedKeywords || []).includes('PostgreSQL') &&
+          !hasPenalizedSibling,
+        `OR-group slots satisfy Power BI & PostgreSQL without penalizing Tableau, Looker Studio, or BigQuery (matched=${(orBody.matchedKeywords || []).join(', ')}, missing=${(orBody.missingKeywords || []).join(', ')})`
+      );
+      assert(
+        orBody.matchScore >= 85,
+        `Core-satisfied candidate with only nice-to-have gaps scores high (Expected >= 85, Got ${orBody.matchScore})`
+      );
+
+      // Unsatisfied OR-group should collapse into ONE concise BI Tool item instead of 3 separate missing items
+      const noBiCandidateCv = 'Data Analyst experienced in SQL, Python, and PostgreSQL.';
+      const noBiRes = await makeRequest(
+        port,
+        '/api/applications/match',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': appTestDeviceId },
+        JSON.stringify({
+          companyName: 'Nusantara Data Corp',
+          roleTitle: 'Data Analyst',
+          jdText: orGroupJd,
+          cvText: noBiCandidateCv,
+        })
+      );
+      const noBiMissing = noBiRes.body?.missingKeywords || [];
+      const biMissingItems = noBiMissing.filter((k) => /power bi|tableau|looker/i.test(k));
+      assert(
+        noBiRes.status === 200 &&
+          biMissingItems.length === 1 &&
+          /BI Tool\s*\(/i.test(biMissingItems[0]),
+        `Unsatisfied BI OR-group emits ONE concise missing label instead of 3 separate tools (Got: ${biMissingItems.join(', ')})`
+      );
+
+      // Indonesian nice-to-have ("nilai tambah / diutamakan") + Gemini requirementSlots deterministic evaluation
+      const idOrJd = `
+Kualifikasi:
+- Menguasai SQL dan Python untuk analisis data.
+- Berpengalaman membuat dashboard menggunakan Power BI, Tableau, atau Looker Studio.
+- Terbiasa menggunakan PostgreSQL / BigQuery.
+- Pengalaman dengan Airflow atau GCP menjadi nilai tambah dan sangat diutamakan.
+`;
+      let capturedJdGeminiConfig = null;
+      const jdMockClient = {
+        models: {
+          generateContent: async ({ config }) => {
+            capturedJdGeminiConfig = config;
+            return {
+              text: JSON.stringify({
+                requirementSlots: [
+                  { label: null, alternatives: ['SQL'], priority: 'core' },
+                  { label: null, alternatives: ['Python'], priority: 'core' },
+                  { label: 'BI Tool', alternatives: ['Power BI', 'Tableau', 'Looker Studio'], priority: 'core' },
+                  { label: 'SQL Database', alternatives: ['PostgreSQL', 'BigQuery'], priority: 'core' },
+                  { label: null, alternatives: ['Airflow'], priority: 'nice_to_have' },
+                  { label: null, alternatives: ['GCP'], priority: 'nice_to_have' },
+                  { label: null, alternatives: ['HallucinatedToolXYZ'], priority: 'core' },
+                ],
+                tailoringTips: [
+                  'Tonjolkan proyek dashboard Power BI dan kueri PostgreSQL Anda dengan dampak efisiensi [X]% pada [jumlah] tim bisnis.',
+                  'Jika memiliki pengalaman dasar Airflow, tambahkan satu poin proyek mini untuk meningkatkan kecepatan pipeline sebesar [X]%.',
+                ],
+                outreachNote:
+                  'Halo Tim Rekrutmen PT Analitik Nusantara, saya melamar posisi Data Analyst dengan pengalaman langsung di SQL, Python, Power BI, dan PostgreSQL. Saya antusias mendiskusikan kontribusi saya untuk kebutuhan analitik PT Analitik Nusantara.',
+              }),
+            };
+          },
+        },
+      };
+
+      const geminiSlotResult = await matchJobDescription({
+        companyName: 'PT Analitik Nusantara',
+        roleTitle: 'Data Analyst',
+        jdText: idOrJd,
+        cvText: biCandidateCv,
+        _aiClient: jdMockClient,
+      });
+      const geminiMissingLower = geminiSlotResult.missingKeywords.map((k) => k.toLowerCase());
+      assert(
+        capturedJdGeminiConfig &&
+          capturedJdGeminiConfig.temperature === 0 &&
+          geminiSlotResult.engine === 'gemini' &&
+          geminiSlotResult.language === 'id' &&
+          geminiSlotResult.matchScore === 89 &&
+          !geminiMissingLower.some((k) => /tableau|looker|bigquery|hallucinatedtoolxyz/.test(k)),
+        `Gemini requirementSlots locks temp=0, drops hallucinated tools, weights core vs nilai tambah accurately (score=${geminiSlotResult.matchScore}, missing=${geminiSlotResult.missingKeywords.join(', ')})`
+      );
+
+      // 12e. CRUD: POST, GET, PATCH (valid + invalid 400), DELETE (200 + 404 repeat)
+      const createApp1 = await makeRequest(
+        port,
+        '/api/applications',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': appTestDeviceId },
+        JSON.stringify({
+          companyName: 'Nusantara Cloud',
+          roleTitle: 'Backend Engineer',
+          jdText: enJdText,
+          matchScore: enBody.matchScore,
+          matchedKeywords: enBody.matchedKeywords,
+          missingKeywords: enBody.missingKeywords,
+          tailoringTips: enBody.tailoringTips,
+        })
+      );
+      const createApp2 = await makeRequest(
+        port,
+        '/api/applications',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': appTestDeviceId },
+        JSON.stringify({
+          companyName: 'PT FinTech Nusantara',
+          roleTitle: 'Backend Engineer',
+          jdText: idJdText,
+          matchScore: idBody.matchScore,
+          matchedKeywords: idBody.matchedKeywords,
+          missingKeywords: idBody.missingKeywords,
+          tailoringTips: idBody.tailoringTips,
+        })
+      );
+
+      assert(
+        createApp1.status === 201 &&
+          createApp1.body.application?.status === 'applied' &&
+          createApp2.status === 201 &&
+          createApp2.body.totalCount === 2,
+        `POST /api/applications saves rows with default status="applied" and totalCount=2`
+      );
+
+      const listAppsRes = await makeRequest(
+        port,
+        '/api/applications',
+        'GET',
+        { 'x-device-id': appTestDeviceId }
+      );
+      assert(
+        listAppsRes.status === 200 &&
+          listAppsRes.body.totalCount === 2 &&
+          Array.isArray(listAppsRes.body.applications) &&
+          listAppsRes.body.applications.length === 2,
+        `GET /api/applications returns 2 saved applications for device`
+      );
+
+      const app1Id = createApp1.body.application.id;
+      const app2Id = createApp2.body.application.id;
+
+      const badPatchRes = await makeRequest(
+        port,
+        `/api/applications/${app1Id}/status`,
+        'PATCH',
+        { 'Content-Type': 'application/json', 'x-device-id': appTestDeviceId },
+        JSON.stringify({ status: 'not_a_real_status' })
+      );
+      assert(
+        badPatchRes.status === 400 && badPatchRes.body.code === 'INVALID_APPLICATION_STATUS',
+        `PATCH /api/applications/:id/status rejects invalid status with HTTP 400`
+      );
+
+      const goodPatchRes = await makeRequest(
+        port,
+        `/api/applications/${app1Id}/status`,
+        'PATCH',
+        { 'Content-Type': 'application/json', 'x-device-id': appTestDeviceId },
+        JSON.stringify({ status: 'hr_interview' })
+      );
+      assert(
+        goodPatchRes.status === 200 && goodPatchRes.body.application?.status === 'hr_interview',
+        `PATCH /api/applications/:id/status updates status to hr_interview`
+      );
+
+      const deleteOnceRes = await makeRequest(
+        port,
+        `/api/applications/${app2Id}`,
+        'DELETE',
+        { 'x-device-id': appTestDeviceId }
+      );
+      const deleteTwiceRes = await makeRequest(
+        port,
+        `/api/applications/${app2Id}`,
+        'DELETE',
+        { 'x-device-id': appTestDeviceId }
+      );
+      assert(
+        deleteOnceRes.status === 200 &&
+          deleteOnceRes.body.deletedId === String(app2Id) &&
+          deleteOnceRes.body.totalCount === 1 &&
+          deleteTwiceRes.status === 404,
+        `DELETE /api/applications/:id returns 200 with remaining count=1, and 404 on repeat`
+      );
+
+      // 12f. Auto-verified quest (q_self_applications) on GET /api/progress
+      // Add 1 more application so count = 2/5
+      await makeRequest(
+        port,
+        '/api/applications',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': appTestDeviceId },
+        JSON.stringify({
+          companyName: 'Garuda Digital',
+          roleTitle: 'API Engineer',
+          jdText: enJdText,
+          matchScore: 70,
+          matchedKeywords: ['Node.js'],
+          missingKeywords: ['Redis'],
+          tailoringTips: enBody.tailoringTips,
+        })
+      );
+
+      const progress2Res = await makeRequest(
+        port,
+        '/api/progress',
+        'GET',
+        { 'x-device-id': appTestDeviceId }
+      );
+      const appQuest2 = (progress2Res.body.quests || []).find(
+        (q) => q.questKey === 'q_self_applications'
+      );
+      assert(
+        progress2Res.status === 200 &&
+          progress2Res.body.applicationCount === 2 &&
+          appQuest2 &&
+          appQuest2.verificationType === 'app_verified' &&
+          appQuest2.verificationLabel === 'Auto · Tracked' &&
+          appQuest2.progressLabel === '2/5' &&
+          appQuest2.isCompleted === false,
+        `GET /api/progress reports q_self_applications as app_verified "Auto · Tracked" (2/5, incomplete)`
+      );
+
+      // Reject manual toggle on app_verified quest
+      const toggleAppQuestRes = await makeRequest(
+        port,
+        '/api/progress/quest-toggle',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': appTestDeviceId },
+        JSON.stringify({ questKey: 'q_self_applications' })
+      );
+      assert(
+        toggleAppQuestRes.status === 400 && toggleAppQuestRes.body.code === 'QUEST_NOT_MANUAL',
+        `q_self_applications rejects manual toggle with HTTP 400 QUEST_NOT_MANUAL`
+      );
+
+      // Save 3 more applications to hit 5/5 -> auto-complete
+      for (let i = 3; i <= 5; i++) {
+        await makeRequest(
+          port,
+          '/api/applications',
+          'POST',
+          { 'Content-Type': 'application/json', 'x-device-id': appTestDeviceId },
+          JSON.stringify({
+            companyName: `Target Corp ${i}`,
+            roleTitle: 'Software Engineer',
+            jdText: enJdText,
+            matchScore: 75,
+            matchedKeywords: ['Node.js', 'MySQL'],
+            missingKeywords: ['Docker'],
+            tailoringTips: enBody.tailoringTips,
+          })
+        );
+      }
+
+      const progress5Res = await makeRequest(
+        port,
+        '/api/progress',
+        'GET',
+        { 'x-device-id': appTestDeviceId }
+      );
+      const appQuest5 = (progress5Res.body.quests || []).find(
+        (q) => q.questKey === 'q_self_applications'
+      );
+      assert(
+        progress5Res.status === 200 &&
+          progress5Res.body.applicationCount === 5 &&
+          appQuest5 &&
+          appQuest5.isCompleted === true &&
+          appQuest5.progressLabel === '5/5',
+        `q_self_applications auto-completes (isCompleted=true, progressLabel="5/5") at 5 saved applications`
+      );
+    } finally {
+      await pool.execute('DELETE FROM job_applications WHERE device_id = ?', [appTestDeviceId]);
+      await pool.execute('DELETE FROM career_quests WHERE device_id = ?', [appTestDeviceId]);
+      await pool.execute('DELETE FROM career_profiles WHERE device_id = ?', [appTestDeviceId]);
+    }
 
   } finally {
     server.close();

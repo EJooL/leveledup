@@ -111,7 +111,7 @@ CREATE TABLE IF NOT EXISTS work_wins (
     INDEX idx_wins_device (device_id)
 ) ENGINE=InnoDB;
 
--- 8. Tabel Checklist Quests (Scan-Verified, Win-Verified & Self-Reported)
+-- 8. Tabel Checklist Quests (Scan-Verified, Win-Verified, App-Verified & Self-Reported)
 CREATE TABLE IF NOT EXISTS career_quests (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     device_id VARCHAR(128) NOT NULL,
@@ -119,13 +119,35 @@ CREATE TABLE IF NOT EXISTS career_quests (
     title VARCHAR(255) NOT NULL,
     description TEXT NOT NULL,
     career_mode ENUM('job_hunt', 'hired') NOT NULL DEFAULT 'job_hunt',
-    verification_type ENUM('scan_verified', 'win_verified', 'self_reported') NOT NULL DEFAULT 'self_reported',
+    verification_type ENUM('scan_verified', 'win_verified', 'app_verified', 'self_reported') NOT NULL DEFAULT 'self_reported',
     linked_issue_key VARCHAR(64) NULL,
     is_completed BOOLEAN NOT NULL DEFAULT FALSE,
     completed_at DATETIME NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uniq_device_quest (device_id, quest_key),
     INDEX idx_quests_device (device_id)
+) ENGINE=InnoDB;
+
+-- Pastikan kolom verification_type pada tabel existing mendukung 'app_verified'
+ALTER TABLE career_quests
+    MODIFY COLUMN verification_type ENUM('scan_verified', 'win_verified', 'app_verified', 'self_reported') NOT NULL DEFAULT 'self_reported';
+
+-- 9. Tabel Pelacak Lamaran Kerja & JD Matcher (Proof-of-Work Tracker)
+CREATE TABLE IF NOT EXISTS job_applications (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    device_id VARCHAR(128) NOT NULL,
+    company_name VARCHAR(160) NOT NULL,
+    role_title VARCHAR(160) NOT NULL,
+    jd_text TEXT NOT NULL,
+    match_score INT NOT NULL DEFAULT 0,
+    matched_keywords_json JSON NOT NULL,
+    missing_keywords_json JSON NOT NULL,
+    tailoring_tips_json JSON NOT NULL,
+    status ENUM('applied', 'hr_interview', 'user_interview', 'offer', 'rejected') NOT NULL DEFAULT 'applied',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_applications_device (device_id),
+    INDEX idx_applications_status (device_id, status)
 ) ENGINE=InnoDB;
 
 

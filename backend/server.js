@@ -18,6 +18,7 @@ const unlockRoutes = require('./routes/unlockRoutes');
 const rewriteRoutes = require('./routes/rewriteRoutes');
 const winRoutes = require('./routes/winRoutes');
 const progressRoutes = require('./routes/progressRoutes');
+const applicationRoutes = require('./routes/applicationRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -26,7 +27,7 @@ const PORT = process.env.PORT || 5000;
 app.use(helmet());
 app.use(cors({
   origin: '*', // Allow all origins for mobile app API access
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'x-device-id'],
 }));
 app.use(express.json({ limit: '10mb' }));
@@ -56,6 +57,7 @@ app.use('/api/unlock', unlockRoutes);
 app.use('/api/rewrite', rewriteRoutes);
 app.use('/api/wins', winRoutes);
 app.use('/api/progress', progressRoutes);
+app.use('/api/applications', applicationRoutes);
 
 // 404 Route Handler
 app.use((req, res, next) => {

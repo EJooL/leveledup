@@ -281,43 +281,124 @@ router.post('/merge-cv', async (req, res, next) => {
       return res.status(status).json(body);
     }
 
-    // 4. Resolve base CV to merge into (request body -> scan_rewrites by scanToken -> latest scan_rewrites for deviceId -> skeleton)
+    // 4. Resolve base CV to merge into (explicit scanToken -> providedCv -> latest scan_rewrites -> latest scan -> skeleton)
     let baseCv = providedCv;
     let targetScanId = null;
-    let targetScanToken = scanToken;
+    let targetScanToken = typeof scanToken === 'string' && scanToken.trim() ? scanToken.trim() : null;
+    let targetFileName = null;
 
-    if (!baseCv) {
-      try {
-        let rewriteRows = [];
-        if (scanToken) {
-          const [rows] = await pool.execute(
-            `SELECT sr.*, s.id AS s_id, s.scan_token
-             FROM scan_rewrites sr
-             JOIN scans s ON s.id = sr.scan_id
-             WHERE s.scan_token = ?
-             ORDER BY sr.created_at DESC, sr.id DESC
-             LIMIT 1`,
-            [scanToken]
-          );
-          rewriteRows = rows;
+    const buildScanFallbackCv = (scanRow) => {
+      const matched = parseJsonSafe(scanRow.matched_keywords, []);
+      const isId = (winsToMerge[0]?.language || language) === 'id';
+      return {
+        language: isId ? 'id' : 'en',
+        name: 'Ijul',
+        title: scanRow.job_title || 'Professional Candidate',
+        contact: [
+          'ijul@leveledup.id',
+          '+62 812 XXXX XXXX',
+          isId ? 'Indonesia' : 'Indonesia (Open to Remote)',
+        ],
+        summary: isId
+          ? `Profesional di bidang ${scanRow.job_title || 'Industri'} dengan rekam jejak pencapaian terukur.`
+          : `Results-driven ${scanRow.job_title || 'Professional'} with a track record of quantified achievements.`,
+        sections: [
+          {
+            heading: isId ? 'Pengalaman' : 'Experience',
+            type: 'experience',
+            entries: [
+              {
+                title: isId ? 'Pengalaman & Pencapaian Terbaru' : 'Recent Experience & Achievements',
+                date: isId ? 'Sekarang' : 'Present',
+                subtitle: '',
+                bullets: [],
+              },
+            ],
+            bullets: [],
+          },
+          {
+            heading: isId ? 'Keahlian' : 'Skills',
+            type: 'skills',
+            skillGroups: [
+              {
+                category: isId ? 'Keahlian Utama' : 'Core Skills',
+                items: matched.length > 0
+                  ? matched.join(', ')
+                  : (isId ? 'Manajemen Proyek, Analisis Data, Kolaborasi Tim' : 'Project Execution, Data Analysis, Team Collaboration'),
+              },
+            ],
+            bullets: matched.length > 0
+              ? [matched.join(', ')]
+              : [isId ? 'Manajemen Proyek, Analisis Data, Kolaborasi Tim' : 'Project Execution, Data Analysis, Team Collaboration'],
+          },
+        ],
+        changes: [],
+      };
+    };
+
+    try {
+      if (targetScanToken) {
+        // Explicit scanned CV chosen by user: resolve that exact scan first
+        const [selectedScanRows] = await pool.execute(
+          `SELECT s.id, s.scan_token, s.file_name, sk.job_title, sk.matched_keywords
+           FROM scans s
+           LEFT JOIN scan_keywords sk ON sk.scan_id = s.id
+           WHERE s.scan_token = ? AND (s.device_id = ? OR s.device_id IS NULL)
+           ORDER BY s.id DESC
+           LIMIT 1`,
+          [targetScanToken, deviceId]
+        );
+
+        if (selectedScanRows.length > 0) {
+          const selectedScan = selectedScanRows[0];
+          targetScanId = selectedScan.id;
+          targetScanToken = selectedScan.scan_token;
+          targetFileName = selectedScan.file_name || null;
+
+          if (!baseCv) {
+            const [rwRows] = await pool.execute(
+              `SELECT applicant_name, applicant_title, contact_lines, summary, sections, changes
+               FROM scan_rewrites
+               WHERE scan_id = ?
+               ORDER BY created_at DESC, id DESC
+               LIMIT 1`,
+              [selectedScan.id]
+            );
+
+            if (rwRows.length > 0) {
+              const row = rwRows[0];
+              baseCv = {
+                language: winsToMerge[0]?.language || language,
+                name: row.applicant_name,
+                title: row.applicant_title,
+                contact: parseJsonSafe(row.contact_lines, []),
+                summary: row.summary,
+                sections: parseJsonSafe(row.sections, []),
+                changes: parseJsonSafe(row.changes, []),
+              };
+            } else {
+              baseCv = buildScanFallbackCv(selectedScan);
+            }
+          }
         }
-        if (rewriteRows.length === 0) {
-          const [rows] = await pool.execute(
-            `SELECT sr.*, s.id AS s_id, s.scan_token
-             FROM scan_rewrites sr
-             JOIN scans s ON s.id = sr.scan_id
-             WHERE s.device_id = ?
-             ORDER BY sr.created_at DESC, sr.id DESC
-             LIMIT 1`,
-            [deviceId]
-          );
-          rewriteRows = rows;
-        }
+      }
+
+      if (!baseCv) {
+        const [rewriteRows] = await pool.execute(
+          `SELECT sr.*, s.id AS s_id, s.scan_token, s.file_name
+           FROM scan_rewrites sr
+           JOIN scans s ON s.id = sr.scan_id
+           WHERE s.device_id = ?
+           ORDER BY sr.created_at DESC, sr.id DESC
+           LIMIT 1`,
+          [deviceId]
+        );
 
         if (rewriteRows.length > 0) {
           const row = rewriteRows[0];
           targetScanId = row.s_id;
           targetScanToken = row.scan_token;
+          targetFileName = row.file_name || null;
           baseCv = {
             language: winsToMerge[0]?.language || language,
             name: row.applicant_name,
@@ -328,9 +409,8 @@ router.post('/merge-cv', async (req, res, next) => {
             changes: parseJsonSafe(row.changes, []),
           };
         } else {
-          // Check if user has a scan record so we can infer their target job title
           const [scanRows] = await pool.execute(
-            `SELECT s.id, s.scan_token, sk.job_title, sk.matched_keywords
+            `SELECT s.id, s.scan_token, s.file_name, sk.job_title, sk.matched_keywords
              FROM scans s
              LEFT JOIN scan_keywords sk ON sk.scan_id = s.id
              WHERE s.device_id = ?
@@ -341,57 +421,13 @@ router.post('/merge-cv', async (req, res, next) => {
           if (scanRows.length > 0) {
             targetScanId = scanRows[0].id;
             targetScanToken = scanRows[0].scan_token;
-            const matched = parseJsonSafe(scanRows[0].matched_keywords, []);
-            const isId = (winsToMerge[0]?.language || language) === 'id';
-            baseCv = {
-              language: isId ? 'id' : 'en',
-              name: 'Ijul',
-              title: scanRows[0].job_title || 'Professional Candidate',
-              contact: [
-                'ijul@leveledup.id',
-                '+62 812 XXXX XXXX',
-                isId ? 'Indonesia' : 'Indonesia (Open to Remote)',
-              ],
-              summary: isId
-                ? `Profesional di bidang ${scanRows[0].job_title || 'Industri'} dengan rekam jejak pencapaian terukur.`
-                : `Results-driven ${scanRows[0].job_title || 'Professional'} with a track record of quantified achievements.`,
-              sections: [
-                {
-                  heading: isId ? 'Pengalaman' : 'Experience',
-                  type: 'experience',
-                  entries: [
-                    {
-                      title: isId ? 'Pengalaman & Pencapaian Terbaru' : 'Recent Experience & Achievements',
-                      date: isId ? 'Sekarang' : 'Present',
-                      subtitle: '',
-                      bullets: [],
-                    },
-                  ],
-                  bullets: [],
-                },
-                {
-                  heading: isId ? 'Keahlian' : 'Skills',
-                  type: 'skills',
-                  skillGroups: [
-                    {
-                      category: isId ? 'Keahlian Utama' : 'Core Skills',
-                      items: matched.length > 0
-                        ? matched.join(', ')
-                        : (isId ? 'Manajemen Proyek, Analisis Data, Kolaborasi Tim' : 'Project Execution, Data Analysis, Team Collaboration'),
-                    },
-                  ],
-                  bullets: matched.length > 0
-                    ? [matched.join(', ')]
-                    : [isId ? 'Manajemen Proyek, Analisis Data, Kolaborasi Tim' : 'Project Execution, Data Analysis, Team Collaboration'],
-                },
-              ],
-              changes: [],
-            };
+            targetFileName = scanRows[0].file_name || null;
+            baseCv = buildScanFallbackCv(scanRows[0]);
           }
         }
-      } catch (dbErr) {
-        console.warn(`[Database Warning] Could not load base CV from DB: ${dbErr.message}`);
       }
+    } catch (dbErr) {
+      console.warn(`[Database Warning] Could not load base CV from DB: ${dbErr.message}`);
     }
 
     const { cv: updatedCv, mergedCount } = mergeWinsIntoCvObject(baseCv, winsToMerge);
@@ -446,6 +482,7 @@ router.post('/merge-cv', async (req, res, next) => {
       mergedCount,
       mergedWinIds: winsToMerge.map((w) => String(w.id)),
       scanToken: effectiveToken,
+      targetFileName,
     });
   } catch (err) {
     next(err);
