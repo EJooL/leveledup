@@ -29,6 +29,7 @@ enum QuestVerificationType {
   scanVerified,
   winVerified,
   appVerified,
+  interviewVerified,
   selfReported,
 }
 
@@ -43,6 +44,8 @@ extension QuestVerificationTypeExtension on QuestVerificationType {
         return 'Verified by Win';
       case QuestVerificationType.appVerified:
         return 'Auto · Tracked';
+      case QuestVerificationType.interviewVerified:
+        return 'Auto · Drill';
       case QuestVerificationType.selfReported:
         return 'Self-reported';
     }
@@ -56,6 +59,8 @@ extension QuestVerificationTypeExtension on QuestVerificationType {
         return QuestVerificationType.winVerified;
       case 'app_verified':
         return QuestVerificationType.appVerified;
+      case 'interview_verified':
+        return QuestVerificationType.interviewVerified;
       default:
         return QuestVerificationType.selfReported;
     }
@@ -503,6 +508,7 @@ class UserCareerProfile {
   final SkillGapReport skillGap;
   final ImprovedCV? latestMergedCv;
   final int? _applicationCount;
+  final int? _completedInterviewCount;
   final CareerBadge? pendingToastBadge;
   final LevelUpEvent? pendingLevelUpEvent;
 
@@ -523,11 +529,14 @@ class UserCareerProfile {
     required this.skillGap,
     this.latestMergedCv,
     int? applicationCount = 0,
+    int? completedInterviewCount = 0,
     this.pendingToastBadge,
     this.pendingLevelUpEvent,
-  }) : _applicationCount = applicationCount;
+  })  : _applicationCount = applicationCount,
+        _completedInterviewCount = completedInterviewCount;
 
   int get applicationCount => _applicationCount ?? 0;
+  int get completedInterviewCount => _completedInterviewCount ?? 0;
 
   bool get isHiredMode => currentStage != CareerStage.jobHunting;
   CareerStage get normalizedMode =>
@@ -597,6 +606,7 @@ class UserCareerProfile {
     SkillGapReport? skillGap,
     ImprovedCV? latestMergedCv,
     int? applicationCount,
+    int? completedInterviewCount,
     CareerBadge? pendingToastBadge,
     bool clearToastBadge = false,
     LevelUpEvent? pendingLevelUpEvent,
@@ -619,6 +629,8 @@ class UserCareerProfile {
       skillGap: skillGap ?? this.skillGap,
       latestMergedCv: latestMergedCv ?? this.latestMergedCv,
       applicationCount: applicationCount ?? this.applicationCount,
+      completedInterviewCount:
+          completedInterviewCount ?? this.completedInterviewCount,
       pendingToastBadge: clearToastBadge
           ? null
           : (pendingToastBadge ?? this.pendingToastBadge),

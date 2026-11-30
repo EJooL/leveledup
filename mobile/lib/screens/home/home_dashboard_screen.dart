@@ -7,6 +7,7 @@ import '../../models/career_companion_model.dart';
 import '../../providers/career_provider.dart';
 import '../../widgets/career_icon_badge.dart';
 import '../applications/jd_matcher_screen.dart';
+import '../interview/mock_interview_screen.dart';
 
 class HomeDashboardScreen extends ConsumerWidget {
   final ValueChanged<int> onNavigateTab;
@@ -29,6 +30,17 @@ class HomeDashboardScreen extends ConsumerWidget {
               ref.read(careerProvider.notifier).recordApplicationSaved(),
           onApplicationChanged: () =>
               ref.read(careerProvider.notifier).syncFromBackend(),
+        ),
+      ),
+    );
+  }
+
+  void _openMockInterview(BuildContext context, WidgetRef ref) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MockInterviewScreen(
+          onDrillCompleted: () =>
+              ref.read(careerProvider.notifier).recordMockInterviewCompleted(),
         ),
       ),
     );
@@ -344,7 +356,7 @@ class HomeDashboardScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 24),
 
-              // 3. Quick Action Buttons Row (Real-world outcome actions)
+              // 3. Quick Action Buttons Row (4 Core Features)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -366,84 +378,28 @@ class HomeDashboardScreen extends ConsumerWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: _QuickActionSquircle(
-                      icon: Icons.insights_outlined,
-                      label: 'Skill Gap',
-                      onTap: () => onNavigateTab(3),
+                      icon: Icons.work_history_outlined,
+                      label: 'JD Matcher',
+                      onTap: () => _openJdMatcher(context, ref),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: _QuickActionSquircle(
-                      icon: profile.isHiredMode
-                          ? Icons.verified_outlined
-                          : Icons.work_outline_rounded,
-                      label: profile.isHiredMode
-                          ? '90-Day Plan'
-                          : 'Got the Job',
-                      iconColor: profile.isHiredMode
-                          ? AppColors.emerald
-                          : AppColors.white,
-                      onTap: () => _confirmGotTheJobDialog(context, ref),
+                      icon: Icons.record_voice_over_outlined,
+                      label: 'Interview',
+                      onTap: () => _openMockInterview(context, ref),
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 16),
 
-              // 3b. Clean Entry Point to JD Matcher & Application Tracker
-              InkWell(
-                onTap: () => _openJdMatcher(context, ref),
-                borderRadius: BorderRadius.circular(16),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.work_history_outlined,
-                        color: AppColors.terracottaBright,
-                        size: 20,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          'JD Matcher & Tracker',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTheme.body(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.white,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '${profile.applicationCount.clamp(0, 5)}/5 tracked',
-                        style: AppTheme.numeric(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: profile.applicationCount >= 5
-                              ? AppColors.emerald
-                              : AppColors.terracottaBright,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      const Icon(
-                        Icons.chevron_right_rounded,
-                        color: AppColors.textMuted,
-                        size: 20,
-                      ),
-                    ],
-                  ),
-                ),
+              // 3b. Dynamic Career Milestone Card ("I Got the Job" / "First 90 Days")
+              _CareerMilestoneCard(
+                isHiredMode: profile.isHiredMode,
+                progressLabel: profile.activeModeProgressLabel,
+                onTap: () => _confirmGotTheJobDialog(context, ref),
               ),
 
               // 4. Score History Strip (if user has scanned at least once)
@@ -577,6 +533,12 @@ class HomeDashboardScreen extends ConsumerWidget {
                               _openJdMatcher(context, ref);
                               return;
                             }
+                            if (quest.id == 'q_mock_interview' ||
+                                quest.verificationType ==
+                                    QuestVerificationType.interviewVerified) {
+                              _openMockInterview(context, ref);
+                              return;
+                            }
                             final msg = await ref
                                 .read(careerProvider.notifier)
                                 .toggleQuestCompletion(quest.id);
@@ -655,17 +617,141 @@ class HomeDashboardScreen extends ConsumerWidget {
   }
 }
 
+class _CareerMilestoneCard extends StatelessWidget {
+  final bool isHiredMode;
+  final String progressLabel;
+  final VoidCallback onTap;
+
+  const _CareerMilestoneCard({
+    required this.isHiredMode,
+    required this.progressLabel,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final accentColor =
+        isHiredMode ? AppColors.emerald : AppColors.accentGoldBright;
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: accentColor.withValues(alpha: isHiredMode ? 0.55 : 0.42),
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 280),
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: accentColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  isHiredMode
+                      ? Icons.verified_rounded
+                      : Icons.workspace_premium_rounded,
+                  color: accentColor,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  child: SizedBox(
+                    key: ValueKey<bool>(isHiredMode),
+                    width: double.infinity,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isHiredMode
+                              ? 'First 90 Days Active'
+                              : 'Landed a Job Offer?',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTheme.display(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.white,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          isHiredMode
+                              ? '$progressLabel · Open onboarding plan'
+                              : 'Tap when hired to unlock 90-day plan',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTheme.body(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: accentColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      isHiredMode ? 'Open' : 'Got the Job',
+                      style: AppTheme.label(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: accentColor,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      Icons.arrow_forward_rounded,
+                      size: 14,
+                      color: accentColor,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _QuickActionSquircle extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback onTap;
-  final Color iconColor;
 
   const _QuickActionSquircle({
     required this.icon,
     required this.label,
     required this.onTap,
-    this.iconColor = AppColors.white,
   });
 
   @override
@@ -684,7 +770,7 @@ class _QuickActionSquircle extends StatelessWidget {
             ),
             child: Icon(
               icon,
-              color: iconColor,
+              color: AppColors.white,
               size: 22,
             ),
           ),

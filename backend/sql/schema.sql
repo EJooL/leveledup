@@ -111,7 +111,7 @@ CREATE TABLE IF NOT EXISTS work_wins (
     INDEX idx_wins_device (device_id)
 ) ENGINE=InnoDB;
 
--- 8. Tabel Checklist Quests (Scan-Verified, Win-Verified, App-Verified & Self-Reported)
+-- 8. Tabel Checklist Quests (Scan-Verified, Win-Verified, App-Verified, Interview-Verified & Self-Reported)
 CREATE TABLE IF NOT EXISTS career_quests (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     device_id VARCHAR(128) NOT NULL,
@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS career_quests (
     title VARCHAR(255) NOT NULL,
     description TEXT NOT NULL,
     career_mode ENUM('job_hunt', 'hired') NOT NULL DEFAULT 'job_hunt',
-    verification_type ENUM('scan_verified', 'win_verified', 'app_verified', 'self_reported') NOT NULL DEFAULT 'self_reported',
+    verification_type ENUM('scan_verified', 'win_verified', 'app_verified', 'interview_verified', 'self_reported') NOT NULL DEFAULT 'self_reported',
     linked_issue_key VARCHAR(64) NULL,
     is_completed BOOLEAN NOT NULL DEFAULT FALSE,
     completed_at DATETIME NULL,
@@ -128,9 +128,9 @@ CREATE TABLE IF NOT EXISTS career_quests (
     INDEX idx_quests_device (device_id)
 ) ENGINE=InnoDB;
 
--- Pastikan kolom verification_type pada tabel existing mendukung 'app_verified'
+-- Pastikan kolom verification_type pada tabel existing mendukung 'app_verified' dan 'interview_verified'
 ALTER TABLE career_quests
-    MODIFY COLUMN verification_type ENUM('scan_verified', 'win_verified', 'app_verified', 'self_reported') NOT NULL DEFAULT 'self_reported';
+    MODIFY COLUMN verification_type ENUM('scan_verified', 'win_verified', 'app_verified', 'interview_verified', 'self_reported') NOT NULL DEFAULT 'self_reported';
 
 -- 9. Tabel Pelacak Lamaran Kerja & JD Matcher (Proof-of-Work Tracker)
 CREATE TABLE IF NOT EXISTS job_applications (
@@ -148,6 +148,22 @@ CREATE TABLE IF NOT EXISTS job_applications (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_applications_device (device_id),
     INDEX idx_applications_status (device_id, status)
+) ENGINE=InnoDB;
+
+-- 10. Tabel Simulasi Mock Interview Berbasis CV & Work Wins
+CREATE TABLE IF NOT EXISTS interview_sessions (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    device_id VARCHAR(128) NOT NULL,
+    role_title VARCHAR(160) NOT NULL,
+    interview_type ENUM('hr', 'user') NOT NULL DEFAULT 'hr',
+    language ENUM('id', 'en') NOT NULL DEFAULT 'en',
+    questions_json JSON NOT NULL,
+    evaluations_json JSON NOT NULL,
+    overall_score INT NULL,
+    completed_at DATETIME NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_interview_device (device_id),
+    INDEX idx_interview_completed (device_id, completed_at)
 ) ENGINE=InnoDB;
 
 

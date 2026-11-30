@@ -5,6 +5,7 @@ import '../models/cv_analysis_model.dart';
 
 class CareerNotifier extends StateNotifier<UserCareerProfile> {
   static const int applicationSaveXp = 40;
+  static const int mockInterviewXp = 100;
 
   final ApiClient? _injectedClient;
   ApiClient get _apiClient => _injectedClient ?? ApiClient();
@@ -122,6 +123,18 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
           progressCurrent: 0,
           progressTarget: 5,
           progressLabel: '0/5',
+        ),
+        CareerQuest(
+          id: 'q_mock_interview',
+          title: 'Complete 1 CV Mock Interview',
+          description:
+              'Finish a 3-question HR or User interview drill grounded in your CV and Work Wins.',
+          stage: CareerStage.jobHunting,
+          difficulty: QuestDifficulty.medium,
+          xpReward: mockInterviewXp,
+          isCompleted: false,
+          impactMetricTag: 'Auto · Drill',
+          verificationType: QuestVerificationType.interviewVerified,
         ),
 
         // Hired Mode: First 90 Days Checklist
@@ -271,6 +284,10 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
         final backendAppCount = rawAppCount is num
             ? rawAppCount.toInt()
             : state.applicationCount;
+        final rawInterviewCount = progressData['completedInterviewCount'];
+        final backendInterviewCount = rawInterviewCount is num
+            ? rawInterviewCount.toInt()
+            : state.completedInterviewCount;
 
         state = state.copyWith(
           targetRole:
@@ -282,6 +299,7 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
           quests: parsedQuests.isNotEmpty ? parsedQuests : state.quests,
           skillGap: parsedSkillGap,
           applicationCount: backendAppCount,
+          completedInterviewCount: backendInterviewCount,
         );
       }
 
@@ -810,8 +828,34 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
     return didLevelUp;
   }
 
+  /// Called when a 3-question CV Mock Interview drill is completed.
+  /// Awards +100 XP into Pre-Job XP, marks q_mock_interview complete optimistically,
+  /// and refreshes verified quests from backend. Returns true if leveled up.
+  Future<bool> recordMockInterviewCompleted() async {
+    final nextCount = state.completedInterviewCount + 1;
+    final updatedQuests = state.quests.map((q) {
+      if (q.id == 'q_mock_interview') {
+        return q.copyWith(
+          verificationType: QuestVerificationType.interviewVerified,
+          isCompleted: true,
+        );
+      }
+      return q;
+    }).toList();
+
+    final didLevelUp = _addXpInternal(
+      mockInterviewXp,
+      forcePreJob: true,
+      updatedQuests: updatedQuests,
+      updatedCompletedInterviewCount: nextCount,
+    );
+
+    await syncFromBackend();
+    return didLevelUp;
+  }
+
   /// Toggles a quest if and only if it is self-reported.
-  /// Returns an explanation message if the quest is scan_verified, win_verified, or app_verified.
+  /// Returns an explanation message if the quest is auto-verified.
   Future<String?> toggleQuestCompletion(String questId) async {
     final idx = state.quests.indexWhere((q) => q.id == questId);
     if (idx == -1) return null;
@@ -825,6 +869,9 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
     }
     if (quest.verificationType == QuestVerificationType.appVerified) {
       return 'This item is verified automatically when you save tailored applications in JD Matcher.';
+    }
+    if (quest.verificationType == QuestVerificationType.interviewVerified) {
+      return 'This item is verified automatically when you finish a 3-question Mock Interview drill.';
     }
 
     final nowCompleted = !quest.isCompleted;
@@ -883,6 +930,7 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
     String? updatedTargetRole,
     ImprovedCV? latestMergedCv,
     int? updatedApplicationCount,
+    int? updatedCompletedInterviewCount,
     CareerBadge? pendingToastBadge,
   }) {
     final isPostHireXp = !forcePreJob && state.isHiredMode;
@@ -939,6 +987,8 @@ class CareerNotifier extends StateNotifier<UserCareerProfile> {
       skillGap: updatedSkillGap ?? state.skillGap,
       latestMergedCv: latestMergedCv ?? state.latestMergedCv,
       applicationCount: updatedApplicationCount ?? state.applicationCount,
+      completedInterviewCount:
+          updatedCompletedInterviewCount ?? state.completedInterviewCount,
       pendingToastBadge: levelUpEvent != null ? null : pendingToastBadge,
       clearToastBadge: levelUpEvent != null,
       pendingLevelUpEvent: levelUpEvent,

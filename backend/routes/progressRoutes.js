@@ -194,7 +194,21 @@ async function syncAndLoadProgress(deviceId) {
     totalApplications = 0;
   }
 
-  // 5. Compute verified status for scan_verified, app_verified, and win_verified quests
+  let completedInterviews = 0;
+  try {
+    const [interviewStatsRows] = await pool.execute(
+      `SELECT COUNT(*) AS completedInterviews
+       FROM interview_sessions
+       WHERE device_id = ? AND completed_at IS NOT NULL`,
+      [deviceId]
+    );
+    completedInterviews = Number(interviewStatsRows[0]?.completedInterviews || 0);
+  } catch (dbErr) {
+    console.warn(`[Database Warning] Could not query interview_sessions count: ${dbErr.message}`);
+    completedInterviews = 0;
+  }
+
+  // 5. Compute verified status for scan_verified, app_verified, interview_verified, and win_verified quests
   const hasScanned = scoreHistory.length >= 1;
   const latestScan = hasScanned ? scoreHistory[scoreHistory.length - 1] : null;
   const latestKeySet = new Set(latestScan ? latestScan.issueKeys : []);
@@ -208,7 +222,7 @@ async function syncAndLoadProgress(deviceId) {
 
   // Base quests to upsert
   const questsToUpsert = [
-    // Job Hunt: Core Scan-Verified & App-Verified Quests
+    // Job Hunt: Core Scan-Verified, App-Verified & Interview-Verified Quests
     {
       questKey: 'q_first_scan',
       title: 'Run Your First ATS Scan',
@@ -235,6 +249,15 @@ async function syncAndLoadProgress(deviceId) {
       verificationType: 'app_verified',
       linkedIssueKey: null,
       isCompleted: totalApplications >= 5,
+    },
+    {
+      questKey: 'q_mock_interview',
+      title: 'Complete 1 CV Mock Interview',
+      description: 'Finish a 3-question HR or User interview drill grounded in your CV and Work Wins.',
+      careerMode: 'job_hunt',
+      verificationType: 'interview_verified',
+      linkedIssueKey: null,
+      isCompleted: completedInterviews >= 1,
     },
   ];
 
@@ -386,8 +409,9 @@ async function syncAndLoadProgress(deviceId) {
        CASE verification_type
          WHEN 'scan_verified' THEN 1
          WHEN 'app_verified' THEN 2
-         WHEN 'win_verified' THEN 3
-         ELSE 4
+         WHEN 'interview_verified' THEN 3
+         WHEN 'win_verified' THEN 4
+         ELSE 5
        END,
        id ASC`,
     [deviceId]
@@ -408,9 +432,11 @@ async function syncAndLoadProgress(deviceId) {
           ? 'Verified by Scan'
           : qr.verification_type === 'app_verified'
             ? 'Auto · Tracked'
-            : qr.verification_type === 'win_verified'
-              ? 'Verified by Win'
-              : 'Self-reported',
+            : qr.verification_type === 'interview_verified'
+              ? 'Auto · Drill'
+              : qr.verification_type === 'win_verified'
+                ? 'Verified by Win'
+                : 'Self-reported',
       linkedIssueKey: qr.linked_issue_key,
       isCompleted: Boolean(qr.is_completed),
       completedAt: qr.completed_at,
@@ -463,14 +489,15 @@ async function syncAndLoadProgress(deviceId) {
       progressLabel: `${completedCount} of ${totalCount} done`,
     },
     applicationCount: totalApplications,
+    completedInterviewCount: completedInterviews,
     skillGap,
   };
 }
 
 /**
  * GET /api/progress
- * Returns score history timeline, scan-verified + app-verified + self-reported quests,
- * accurate checklist progress ("3 of 6 done"), applicationCount, and role-agnostic bilingual Skill Gap.
+ * Returns score history timeline, scan-verified + app-verified + interview-verified + self-reported quests,
+ * accurate checklist progress ("3 of 6 done"), applicationCount, completedInterviewCount, and role-agnostic bilingual Skill Gap.
  */
 router.get('/', async (req, res, next) => {
   try {
@@ -484,7 +511,7 @@ router.get('/', async (req, res, next) => {
 
 /**
  * POST /api/progress/quest-toggle
- * Toggles a self-reported quest. Rejects manual toggling on scan_verified, app_verified, or win_verified quests.
+ * Toggles a self-reported quest. Rejects manual toggling on scan_verified, app_verified, interview_verified, or win_verified quests.
  */
 router.post('/quest-toggle', async (req, res, next) => {
   try {

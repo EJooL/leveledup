@@ -23,6 +23,9 @@ class ApiConstants {
   static const String careerModeEndpoint = '/api/progress/mode';
   static const String applicationsEndpoint = '/api/applications';
   static const String matchJdEndpoint = '/api/applications/match';
+  static const String interviewStartEndpoint = '/api/interview/start';
+  static const String interviewEvaluateEndpoint = '/api/interview/evaluate';
+  static const String interviewHistoryEndpoint = '/api/interview/history';
 
   static const String defaultVipCode = 'LEVELEDUPVIP2026';
 

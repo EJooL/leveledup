@@ -11,6 +11,7 @@ import '../../providers/career_provider.dart';
 import '../../widgets/career_icon_badge.dart';
 import '../../widgets/placeholder_rich_text.dart';
 import '../applications/jd_matcher_screen.dart';
+import '../interview/mock_interview_screen.dart';
 
 class ProgressScreen extends ConsumerStatefulWidget {
   final ValueChanged<int>? onNavigateTab;
@@ -40,6 +41,8 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
         return quest.progressLabel != null
             ? 'Auto · Tracked · ${quest.progressLabel}'
             : 'Auto · Tracked';
+      case QuestVerificationType.interviewVerified:
+        return 'Auto · Drill';
       case QuestVerificationType.selfReported:
         return 'Manual';
     }
@@ -54,6 +57,17 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
               ref.read(careerProvider.notifier).recordApplicationSaved(),
           onApplicationChanged: () =>
               ref.read(careerProvider.notifier).syncFromBackend(),
+        ),
+      ),
+    );
+  }
+
+  void _openMockInterview() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MockInterviewScreen(
+          onDrillCompleted: () =>
+              ref.read(careerProvider.notifier).recordMockInterviewCompleted(),
         ),
       ),
     );
@@ -158,6 +172,11 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
     if (quest.id == 'q_self_applications' ||
         quest.verificationType == QuestVerificationType.appVerified) {
       _openJdMatcher();
+      return;
+    }
+    if (quest.id == 'q_mock_interview' ||
+        quest.verificationType == QuestVerificationType.interviewVerified) {
+      _openMockInterview();
       return;
     }
     final msg = await ref
@@ -716,6 +735,9 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
               quest.verificationType == QuestVerificationType.winVerified;
           final isAppQuest = quest.id == 'q_self_applications' ||
               quest.verificationType == QuestVerificationType.appVerified;
+          final isInterviewQuest = quest.id == 'q_mock_interview' ||
+              quest.verificationType == QuestVerificationType.interviewVerified;
+          final isDirectNavQuest = isAppQuest || isInterviewQuest;
 
           return Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -734,6 +756,10 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
                 onTap: () {
                   if (isAppQuest) {
                     _openJdMatcher();
+                    return;
+                  }
+                  if (isInterviewQuest) {
+                    _openMockInterview();
                     return;
                   }
                   setState(() {
@@ -798,7 +824,7 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
                             ),
                           ),
                           const SizedBox(width: 4),
-                          if (!isAppQuest)
+                          if (!isDirectNavQuest)
                             Icon(
                               isExpanded
                                   ? Icons.expand_less_rounded
@@ -809,23 +835,25 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
                           IconButton(
                             tooltip: isAppQuest
                                 ? 'Open JD Matcher'
-                                : (quest.isManual
-                                    ? 'Toggle completion'
-                                    : 'Verification info'),
+                                : (isInterviewQuest
+                                    ? 'Open Mock Interview'
+                                    : (quest.isManual
+                                        ? 'Toggle completion'
+                                        : 'Verification info')),
                             constraints: const BoxConstraints(),
                             padding: const EdgeInsets.all(8),
                             onPressed: () => _handleQuestTap(quest),
                             icon: Icon(
                               quest.isCompleted
                                   ? Icons.check_circle_rounded
-                                  : (isAppQuest
+                                  : (isDirectNavQuest
                                       ? Icons.chevron_right_rounded
                                       : (quest.isManual
                                           ? Icons.radio_button_unchecked_rounded
                                           : Icons.lock_clock_rounded)),
                               color: quest.isCompleted
                                   ? AppColors.emerald
-                                  : (isAppQuest
+                                  : (isDirectNavQuest
                                       ? AppColors.terracottaBright
                                       : AppColors.textMuted),
                               size: 20,

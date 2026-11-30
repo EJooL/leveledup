@@ -312,7 +312,11 @@ function extractJdKeywords(jdText, roleTitle = '') {
       const lower = token.toLowerCase();
       if (GENERIC_JD_STOPWORDS.has(lower)) continue;
       if (token.length < 2 || token.length > 24) continue;
-      if (/^(PT|CV|TBK|HR|HRD|S1|S2|D3|IPK|GPA|IDR|USD|WFO|WFH|WFA|DOMISILI|JAKARTA)$/i.test(token)) continue;
+      if (/^(PT|CV|TBK|HR|HRD|S1|S2|D3|IPK|GPA|IDR|USD|WFO|WFH|WFA|DOMISILI|JAKARTA|BI|IT|UI|UX)$/i.test(token)) continue;
+      const alreadyInsideCatalogHit = found.some((existing) =>
+        new RegExp(`(?<![a-z0-9])${escapeRegex(token)}(?![a-z0-9])`, 'i').test(existing)
+      );
+      if (alreadyInsideCatalogHit) continue;
       addKeyword(token);
       if (found.length >= 16) break;
     }
@@ -440,9 +444,32 @@ function findExplicitOrPairsInClause(clauseText, keywords) {
       commaChain.push(next.idx);
     } else if (isDirectOrBetween(between)) {
       if (commaChain.length > 0) {
-        commaChain.push(next.idx);
-        for (let c = 0; c < commaChain.length - 1; c++) {
-          pairs.push([commaChain[c], commaChain[c + 1]]);
+        const anchorFam =
+          findToolFamily(keywords[next.idx]) || findToolFamily(keywords[curr.idx]);
+        // Only pull preceding comma-separated items if they share the anchor tool family
+        // (prevents "SQL, Python, Power BI, Tableau, or Looker Studio" from merging SQL/Python into BI Tool)
+        const trailingOrGroup = [curr.idx, next.idx];
+        if (anchorFam) {
+          for (let c = commaChain.length - 2; c >= 0; c--) {
+            const memberFam = findToolFamily(keywords[commaChain[c]]);
+            if (memberFam && memberFam.id === anchorFam.id) {
+              trailingOrGroup.unshift(commaChain[c]);
+            } else {
+              break;
+            }
+          }
+        } else {
+          // Non-family OR list (e.g. "Stripe, Midtrans, or Xendit"): include only items without a conflicting family
+          for (let c = commaChain.length - 2; c >= 0; c--) {
+            if (!findToolFamily(keywords[commaChain[c]])) {
+              trailingOrGroup.unshift(commaChain[c]);
+            } else {
+              break;
+            }
+          }
+        }
+        for (let t = 0; t < trailingOrGroup.length - 1; t++) {
+          pairs.push([trailingOrGroup[t], trailingOrGroup[t + 1]]);
         }
         commaChain = [];
       } else {

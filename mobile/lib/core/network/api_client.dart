@@ -899,6 +899,97 @@ class ApiClient {
     }
   }
 
+  /// 16. POST /api/interview/start — Start a 3-question CV-grounded mock interview drill
+  Future<Map<String, dynamic>> startInterviewSession({
+    required String interviewType,
+    String language = 'auto',
+    String? scanToken,
+  }) async {
+    try {
+      final deviceId = await getDeviceId();
+      final response = await _dio.post(
+        ApiConstants.interviewStartEndpoint,
+        data: {
+          'interviewType': interviewType,
+          'language': language,
+          if (scanToken != null && scanToken.trim().isNotEmpty)
+            'scanToken': scanToken.trim(),
+        },
+        options: _deviceOptions(deviceId),
+      );
+      if (response.data is Map<String, dynamic>) {
+        return response.data as Map<String, dynamic>;
+      }
+      throw Exception('Unexpected response format when starting mock interview.');
+    } on DioException catch (e) {
+      if (e.response != null && e.response?.data is Map) {
+        final msg = (e.response?.data as Map)['error']?.toString() ??
+            'Failed to start interview session.';
+        throw Exception(msg);
+      }
+      throw Exception('Could not reach the server. Check your connection and try again.');
+    }
+  }
+
+  /// 17. POST /api/interview/evaluate — Evaluate one mock interview answer with STAR scoring
+  Future<Map<String, dynamic>> evaluateInterviewAnswer({
+    required String sessionId,
+    required int questionIndex,
+    required String question,
+    required String userAnswer,
+    String? language,
+  }) async {
+    try {
+      final deviceId = await getDeviceId();
+      final response = await _dio.post(
+        ApiConstants.interviewEvaluateEndpoint,
+        data: {
+          'sessionId': sessionId,
+          'questionIndex': questionIndex,
+          'question': question,
+          'userAnswer': userAnswer,
+          if (language != null && language.trim().isNotEmpty)
+            'language': language.trim(),
+        },
+        options: _deviceOptions(deviceId),
+      );
+      if (response.data is Map<String, dynamic>) {
+        return response.data as Map<String, dynamic>;
+      }
+      throw Exception('Unexpected response format when evaluating answer.');
+    } on DioException catch (e) {
+      if (e.response != null && e.response?.data is Map) {
+        final msg = (e.response?.data as Map)['error']?.toString() ??
+            'Failed to evaluate answer.';
+        throw Exception(msg);
+      }
+      throw Exception('Could not evaluate answer. Check your connection.');
+    }
+  }
+
+  /// 18. GET /api/interview/history — Fetch completed mock interview sessions for this device
+  Future<Map<String, dynamic>> fetchInterviewHistory() async {
+    try {
+      final deviceId = await getDeviceId();
+      final response = await _dio.get(
+        ApiConstants.interviewHistoryEndpoint,
+        queryParameters: {'deviceId': deviceId},
+        options: _deviceOptions(deviceId),
+      );
+      if (response.data is Map<String, dynamic>) {
+        return response.data as Map<String, dynamic>;
+      }
+      throw Exception('Unexpected response format when loading interview history.');
+    } on DioException catch (e) {
+      if (e.response != null && e.response?.data is Map) {
+        final msg = (e.response?.data as Map)['error']?.toString() ??
+            'Failed to load interview history.';
+        throw Exception(msg);
+      }
+      throw Exception('Could not load interview history. Check your connection.');
+    }
+  }
+
   /// Infer role across diverse fields (Data, Marketing, Finance, Design, HR, Engineering)
   static String inferRoleFromText(String text) {
     final lower = text.toLowerCase();

@@ -19,6 +19,7 @@ const rewriteRoutes = require('./routes/rewriteRoutes');
 const winRoutes = require('./routes/winRoutes');
 const progressRoutes = require('./routes/progressRoutes');
 const applicationRoutes = require('./routes/applicationRoutes');
+const interviewRoutes = require('./routes/interviewRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -58,6 +59,7 @@ app.use('/api/rewrite', rewriteRoutes);
 app.use('/api/wins', winRoutes);
 app.use('/api/progress', progressRoutes);
 app.use('/api/applications', applicationRoutes);
+app.use('/api/interview', interviewRoutes);
 
 // 404 Route Handler
 app.use((req, res, next) => {

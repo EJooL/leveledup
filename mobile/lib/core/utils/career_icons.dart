@@ -28,6 +28,8 @@ class CareerIcons {
         return Icons.badge_rounded;
       case 'q_self_applications':
         return Icons.rocket_launch_rounded;
+      case 'q_mock_interview':
+        return Icons.record_voice_over_rounded;
       case 'hired_first_deliverable':
         return Icons.assignment_turned_in_rounded;
       case 'hired_align_goals':

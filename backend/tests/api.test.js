@@ -10,6 +10,10 @@ const {
   calculateAtsScore,
 } = require('../services/aiAnalysisService');
 const { splitSentences, matchJobDescription } = require('../services/aiJdService');
+const {
+  generateInterviewQuestions,
+  evaluateInterviewAnswer,
+} = require('../services/aiInterviewService');
 
 const SAMPLE_PDF = `%PDF-1.4
 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
@@ -1314,6 +1318,400 @@ Kualifikasi:
       await pool.execute('DELETE FROM job_applications WHERE device_id = ?', [appTestDeviceId]);
       await pool.execute('DELETE FROM career_quests WHERE device_id = ?', [appTestDeviceId]);
       await pool.execute('DELETE FROM career_profiles WHERE device_id = ?', [appTestDeviceId]);
+    }
+
+    // -----------------------------------------------------------------
+    // TEST 13: CV-Based AI Mock Interview Simulator & Interview-Verified Quest
+    // -----------------------------------------------------------------
+    console.log('\n🔹 Test 13: CV-Based AI Mock Interview Simulator & Interview-Verified Quest (/api/interview)');
+
+    const interviewTestDeviceId = `device-interview-test-${Date.now()}`;
+    const interviewScanToken = generateScanToken();
+
+    try {
+      // Seed a realistic CV scan, keywords, rewrite, and Work Win for this device
+      const [scanIns] = await pool.execute(
+        `INSERT INTO scans (scan_token, device_id, file_name, num_pages, num_chars, overall_score, summary, mode, engine, is_unlocked)
+         VALUES (?, ?, 'Backend_Engineer_CV.pdf', 1, 900, 84, 'Backend Engineer experienced in Node.js, Express, MySQL, and Docker.', 'global', 'rule-based', true)`,
+        [interviewScanToken, interviewTestDeviceId]
+      );
+      const seededScanId = scanIns.insertId;
+
+      await pool.execute(
+        `INSERT INTO scan_keywords (scan_id, job_title, matched_keywords, missing_keywords)
+         VALUES (?, 'Backend Engineer', ?, ?)`,
+        [
+          seededScanId,
+          JSON.stringify(['Node.js', 'Express', 'MySQL', 'Docker', 'REST API']),
+          JSON.stringify(['Redis', 'Microservices']),
+        ]
+      );
+
+      await pool.execute(
+        `INSERT INTO scan_rewrites (scan_id, applicant_name, applicant_title, contact_lines, summary, sections, changes)
+         VALUES (?, 'Raka Pratama', 'Backend Engineer', ?, ?, ?, ?)`,
+        [
+          seededScanId,
+          JSON.stringify(['raka@example.com', 'Jakarta']),
+          'Backend Engineer specializing in Node.js, Express, and MySQL API architecture.',
+          JSON.stringify([
+            {
+              heading: 'Experience',
+              type: 'experience',
+              entries: [
+                {
+                  title: 'Backend Engineer — Nusantara Pay',
+                  date: '2023 - Present',
+                  bullets: [
+                    'Engineered payment webhook API endpoints with Node.js and MySQL for merchant settlement.',
+                    'Containerized core REST services with Docker to stabilize staging deployments.',
+                  ],
+                },
+              ],
+            },
+          ]),
+          JSON.stringify(['Structured into STAR format']),
+        ]
+      );
+
+      await pool.execute(
+        `INSERT INTO work_wins (device_id, title, impact_metric, category, language, star_bullet)
+         VALUES (?, 'Automated nightly MySQL backup verification', 'Cut recovery check time by 40%', 'process_quality', 'en', 'Automated nightly MySQL backup verification scripts, cutting recovery check time by 40%.')`,
+        [interviewTestDeviceId]
+      );
+
+      // 13a. Pre-drill GET /api/progress verifies q_mock_interview (Auto · Drill, incomplete) & rejects manual toggle
+      const preInterviewProgress = await makeRequest(
+        port,
+        '/api/progress',
+        'GET',
+        { 'x-device-id': interviewTestDeviceId }
+      );
+      const preInterviewQuest = (preInterviewProgress.body.quests || []).find(
+        (q) => q.questKey === 'q_mock_interview'
+      );
+      assert(
+        preInterviewProgress.status === 200 &&
+          preInterviewProgress.body.completedInterviewCount === 0 &&
+          preInterviewQuest &&
+          preInterviewQuest.verificationType === 'interview_verified' &&
+          preInterviewQuest.verificationLabel === 'Auto · Drill' &&
+          preInterviewQuest.isCompleted === false,
+        `GET /api/progress reports q_mock_interview as interview_verified "Auto · Drill" (incomplete, completedInterviewCount=0)`
+      );
+
+      const toggleInterviewQuest = await makeRequest(
+        port,
+        '/api/progress/quest-toggle',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': interviewTestDeviceId },
+        JSON.stringify({ questKey: 'q_mock_interview' })
+      );
+      assert(
+        toggleInterviewQuest.status === 400 && toggleInterviewQuest.body.code === 'QUEST_NOT_MANUAL',
+        `q_mock_interview rejects manual toggle with HTTP 400 QUEST_NOT_MANUAL`
+      );
+
+      // 13b. POST /api/interview/start validation 400 on bad interviewType
+      const badTypeRes = await makeRequest(
+        port,
+        '/api/interview/start',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': interviewTestDeviceId },
+        JSON.stringify({ interviewType: 'invalid_mode', language: 'en' })
+      );
+      assert(
+        badTypeRes.status === 400 &&
+          badTypeRes.body.code === 'INVALID_INTERVIEW_TYPE' &&
+          typeof badTypeRes.body.errorEn === 'string' &&
+          typeof badTypeRes.body.errorId === 'string',
+        `POST /api/interview/start rejects invalid interviewType with bilingual HTTP 400`
+      );
+
+      // 13c. POST /api/interview/start in HR (EN) and User (ID) modes grounded in CV + Work Wins
+      const hrStartRes = await makeRequest(
+        port,
+        '/api/interview/start',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': interviewTestDeviceId },
+        JSON.stringify({ interviewType: 'hr', language: 'en', scanToken: interviewScanToken })
+      );
+      const hrBody = hrStartRes.body || {};
+      assert(
+        hrStartRes.status === 201 &&
+          typeof hrBody.sessionId === 'string' &&
+          hrBody.interviewType === 'hr' &&
+          hrBody.language === 'en' &&
+          hrBody.usedCvContext === true &&
+          Array.isArray(hrBody.questions) &&
+          hrBody.questions.length === 3 &&
+          hrBody.questions.every(
+            (q, i) =>
+              q.index === i &&
+              typeof q.question === 'string' &&
+              q.question.length >= 15 &&
+              typeof q.contextTag === 'string' &&
+              typeof q.focusArea === 'string'
+          ),
+        `POST /api/interview/start (HR, EN) returns 201 with 3 CV/Win-grounded questions (sessionId=${hrBody.sessionId})`
+      );
+
+      const userIdStartRes = await makeRequest(
+        port,
+        '/api/interview/start',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': interviewTestDeviceId },
+        JSON.stringify({ interviewType: 'user', language: 'id' })
+      );
+      const userIdBody = userIdStartRes.body || {};
+      assert(
+        userIdStartRes.status === 201 &&
+          userIdBody.interviewType === 'user' &&
+          userIdBody.language === 'id' &&
+          userIdBody.usedCvContext === true &&
+          Array.isArray(userIdBody.questions) &&
+          userIdBody.questions.length === 3,
+        `POST /api/interview/start (User, ID) returns 201 with 3 Indonesian questions`
+      );
+
+      // 13d. Gemini mock locks temperature=0.2 (start) & temperature=0 (evaluate) + anti-fabrication rewrite
+      let capturedStartConfig = null;
+      const startMockClient = {
+        models: {
+          generateContent: async ({ config }) => {
+            capturedStartConfig = config;
+            return {
+              text: JSON.stringify({
+                questions: [
+                  {
+                    index: 0,
+                    question: 'Tell me about your payment webhook API work using Node.js and MySQL.',
+                    contextTag: 'Based on your CV',
+                    focusArea: 'Technical Ownership',
+                  },
+                  {
+                    index: 1,
+                    question: 'How did you design the automated nightly MySQL backup verification?',
+                    contextTag: 'From your Work Wins',
+                    focusArea: 'Impact & Reliability',
+                  },
+                  {
+                    index: 2,
+                    question: 'Tell me about a time you collaborated across teams under a tight deadline.',
+                    contextTag: 'Behavioral',
+                    focusArea: 'Collaboration',
+                  },
+                ],
+              }),
+            };
+          },
+        },
+      };
+      const geminiStartOut = await generateInterviewQuestions({
+        interviewType: 'hr',
+        language: 'en',
+        roleTitle: 'Backend Engineer',
+        cvContext: { skills: ['Node.js', 'MySQL'], experiences: ['Built payment webhook API'] },
+        workWins: [{ title: 'Automated nightly MySQL backup verification' }],
+        _aiClient: startMockClient,
+      });
+      assert(
+        capturedStartConfig &&
+          capturedStartConfig.temperature === 0.2 &&
+          capturedStartConfig.topP === 0.85 &&
+          geminiStartOut.engine === 'gemini' &&
+          geminiStartOut.questions.length === 3,
+        `generateInterviewQuestions Gemini mock locks temperature=0.2, topP=0.85 and returns 3 questions`
+      );
+
+      let capturedEvalConfig = null;
+      const evalMockClient = {
+        models: {
+          generateContent: async ({ config }) => {
+            capturedEvalConfig = config;
+            return {
+              text: JSON.stringify({
+                starBreakdown: { situation: true, task: true, action: true, result: false },
+                strength: 'You clearly described the Node.js implementation steps you owned.',
+                improvement: 'Add a concrete metric to demonstrate the impact on settlement reliability.',
+                sampleRewrite:
+                  'When merchant callbacks timed out, my task was to stabilize our Node.js webhook API. I refactored retry handling and improved throughput by 45% for 500 users.',
+              }),
+            };
+          },
+        },
+      };
+      const geminiEvalOut = await evaluateInterviewAnswer({
+        question: 'Walk me through your payment webhook API work.',
+        userAnswer:
+          'When merchant callbacks timed out on our staging server, my task was to fix the Node.js webhook handler so I refactored the retry queue.',
+        roleTitle: 'Backend Engineer',
+        interviewType: 'user',
+        language: 'en',
+        _aiClient: evalMockClient,
+      });
+      assert(
+        capturedEvalConfig &&
+          capturedEvalConfig.temperature === 0 &&
+          capturedEvalConfig.topP === 0.1 &&
+          geminiEvalOut.engine === 'gemini' &&
+          !geminiEvalOut.sampleRewrite.includes('45%') &&
+          !geminiEvalOut.sampleRewrite.includes('500 users') &&
+          /\[X\]%/.test(geminiEvalOut.sampleRewrite) &&
+          /\[number\]/.test(geminiEvalOut.sampleRewrite),
+        `evaluateInterviewAnswer Gemini mock locks temperature=0, topP=0.1 and strips fabricated metrics into [X]% / [number]`
+      );
+
+      // 13e. POST /api/interview/evaluate validation 400 (short answer) & 404 (wrong sessionId)
+      const shortAnswerRes = await makeRequest(
+        port,
+        '/api/interview/evaluate',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': interviewTestDeviceId },
+        JSON.stringify({
+          sessionId: hrBody.sessionId,
+          questionIndex: 0,
+          question: hrBody.questions[0].question,
+          userAnswer: 'Too short',
+        })
+      );
+      assert(
+        shortAnswerRes.status === 400 && shortAnswerRes.body.code === 'ANSWER_TOO_SHORT',
+        `POST /api/interview/evaluate rejects short answer (<15 chars) with HTTP 400 ANSWER_TOO_SHORT`
+      );
+
+      const missingSessionRes = await makeRequest(
+        port,
+        '/api/interview/evaluate',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': interviewTestDeviceId },
+        JSON.stringify({
+          sessionId: '999999999',
+          questionIndex: 0,
+          question: 'Tell me about yourself.',
+          userAnswer: 'I built backend APIs using Node.js and MySQL during my internship.',
+        })
+      );
+      assert(
+        missingSessionRes.status === 404 && missingSessionRes.body.code === 'SESSION_NOT_FOUND',
+        `POST /api/interview/evaluate returns HTTP 404 SESSION_NOT_FOUND for unknown session`
+      );
+
+      // 13f. Evaluate all 3 questions in the HR session -> sessionCompleted=true & numeric overallScore
+      const eval0 = await makeRequest(
+        port,
+        '/api/interview/evaluate',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': interviewTestDeviceId },
+        JSON.stringify({
+          sessionId: hrBody.sessionId,
+          questionIndex: 0,
+          question: hrBody.questions[0].question,
+          userAnswer:
+            'During our payment gateway rollout, I had to build reliable webhook endpoints in Node.js and MySQL so merchant settlements would not drop.',
+        })
+      );
+      const e0 = eval0.body || {};
+      assert(
+        eval0.status === 200 &&
+          Number.isInteger(e0.score) &&
+          e0.score >= 0 &&
+          e0.score <= 100 &&
+          typeof e0.starBreakdown?.situation === 'boolean' &&
+          typeof e0.starBreakdown?.task === 'boolean' &&
+          typeof e0.starBreakdown?.action === 'boolean' &&
+          typeof e0.starBreakdown?.result === 'boolean' &&
+          /\[[^\[\]]+\]/.test(e0.sampleRewrite || '') &&
+          e0.sessionCompleted === false &&
+          e0.overallScore === null &&
+          e0.completedCount === 1,
+        `Evaluate Q0 returns STAR breakdown, [placeholder] sampleRewrite, completedCount=1, sessionCompleted=false (score=${e0.score})`
+      );
+
+      const eval1 = await makeRequest(
+        port,
+        '/api/interview/evaluate',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': interviewTestDeviceId },
+        JSON.stringify({
+          sessionId: hrBody.sessionId,
+          questionIndex: 1,
+          question: hrBody.questions[1].question,
+          userAnswer:
+            'When our staging database had manual backup checks, my goal was to automate verification. I wrote a scheduled Node.js script that cut recovery check time by 40%.',
+        })
+      );
+      assert(
+        eval1.status === 200 &&
+          eval1.body.completedCount === 2 &&
+          eval1.body.sessionCompleted === false,
+        `Evaluate Q1 increments completedCount=2 with sessionCompleted=false`
+      );
+
+      const eval2 = await makeRequest(
+        port,
+        '/api/interview/evaluate',
+        'POST',
+        { 'Content-Type': 'application/json', 'x-device-id': interviewTestDeviceId },
+        JSON.stringify({
+          sessionId: hrBody.sessionId,
+          questionIndex: 2,
+          question: hrBody.questions[2].question,
+          userAnswer:
+            'During a sprint review, a teammate flagged slow API latency. My goal was to address the feedback quickly, so I profiled our SQL queries and added indexes which reduced response delays noticeably.',
+        })
+      );
+      const expectedOverall = Math.round((e0.score + eval1.body.score + eval2.body.score) / 3);
+      assert(
+        eval2.status === 200 &&
+          eval2.body.completedCount === 3 &&
+          eval2.body.sessionCompleted === true &&
+          Number.isInteger(eval2.body.overallScore) &&
+          eval2.body.overallScore === expectedOverall,
+        `Evaluate Q2 completes session (sessionCompleted=true, overallScore=${eval2.body?.overallScore})`
+      );
+
+      // 13g. GET /api/interview/history returns the completed session
+      const historyRes = await makeRequest(
+        port,
+        '/api/interview/history',
+        'GET',
+        { 'x-device-id': interviewTestDeviceId }
+      );
+      assert(
+        historyRes.status === 200 &&
+          historyRes.body.totalCompleted === 1 &&
+          Array.isArray(historyRes.body.sessions) &&
+          historyRes.body.sessions.length === 1 &&
+          historyRes.body.sessions[0].sessionId === hrBody.sessionId &&
+          historyRes.body.sessions[0].overallScore === expectedOverall &&
+          historyRes.body.sessions[0].evaluations.length === 3,
+        `GET /api/interview/history returns 1 completed session with 3 evaluations & overallScore=${expectedOverall}`
+      );
+
+      // 13h. GET /api/progress now marks q_mock_interview as completed!
+      const postInterviewProgress = await makeRequest(
+        port,
+        '/api/progress',
+        'GET',
+        { 'x-device-id': interviewTestDeviceId }
+      );
+      const postInterviewQuest = (postInterviewProgress.body.quests || []).find(
+        (q) => q.questKey === 'q_mock_interview'
+      );
+      assert(
+        postInterviewProgress.status === 200 &&
+          postInterviewProgress.body.completedInterviewCount === 1 &&
+          postInterviewQuest &&
+          postInterviewQuest.isCompleted === true,
+        `q_mock_interview auto-completes (isCompleted=true, completedInterviewCount=1) after finishing 3-question drill`
+      );
+    } finally {
+      await pool.execute('DELETE FROM interview_sessions WHERE device_id = ?', [interviewTestDeviceId]);
+      await pool.execute('DELETE FROM work_wins WHERE device_id = ?', [interviewTestDeviceId]);
+      await pool.execute('DELETE FROM scans WHERE device_id = ?', [interviewTestDeviceId]);
+      await pool.execute('DELETE FROM career_quests WHERE device_id = ?', [interviewTestDeviceId]);
+      await pool.execute('DELETE FROM career_profiles WHERE device_id = ?', [interviewTestDeviceId]);
     }
 
   } finally {
